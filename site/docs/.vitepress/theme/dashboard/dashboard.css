@@ -46,7 +46,7 @@
 .lec-dashboard .db-mode[data-mode='dev'] { border-color: var(--lec-accent); color: var(--lec-accent); }
 .lec-dashboard .db-nav { display: grid; gap: 2px; }
 .lec-dashboard .db-nav h2 { font-size: 12px; color: var(--lec-text-muted); margin: 14px 10px 4px; font-weight: 500; }
-.lec-dashboard .db-navi { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 6px 10px; border-radius: var(--db-r); cursor: pointer; min-height: 36px; }
+.lec-dashboard .db-navi { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 6px 10px; border-radius: var(--db-r); cursor: pointer; min-height: 36px; transition: background-color var(--lec-dur-fast) var(--lec-ease-out), color var(--lec-dur-fast) var(--lec-ease-out), border-color var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard .db-navi:hover { background: var(--db-tint); }
 .lec-dashboard .db-navi[aria-current='page'] { background: var(--db-tint); color: var(--lec-accent); font-weight: 700; }
 .lec-dashboard .db-navl { flex: 1; min-width: 0; }
@@ -121,8 +121,9 @@
 /* ── buttons and controls ──
  * 原型 .btn{font:600 13px heading;border-radius:radius-2;padding:5px 14px;min-height:34px;background:bg}, .btn.sm{min-height:28px;
  * padding:2px 10px;font-size:12.5px} (规格板 14.2 第 7 条: 34 / 28 px, radius-2, neutral secondary buttons) */
-.lec-dashboard .db-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: 600 13px var(--lec-font-heading); color: var(--lec-text); background: var(--lec-bg); border: 1px solid var(--lec-border); border-radius: var(--db-r); padding: 5px 14px; min-height: 34px; cursor: pointer; white-space: nowrap; }
+.lec-dashboard .db-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: 600 13px var(--lec-font-heading); color: var(--lec-text); background: var(--lec-bg); border: 1px solid var(--lec-border); border-radius: var(--db-r); padding: 5px 14px; min-height: 34px; cursor: pointer; white-space: nowrap; transition: color var(--lec-dur-fast) var(--lec-ease-out), background-color var(--lec-dur-fast) var(--lec-ease-out), border-color var(--lec-dur-fast) var(--lec-ease-out), opacity var(--lec-dur-fast) var(--lec-ease-out), transform var(--lec-dur-instant) var(--lec-ease-out); }
 .lec-dashboard .db-btn:hover:not(:disabled) { border-color: var(--lec-text-muted); }
+.lec-dashboard .db-btn:active:not(:disabled) { transform: scale(0.98); }
 .lec-dashboard .db-btn:disabled { opacity: .45; cursor: not-allowed; }
 .lec-dashboard .db-btn.sm { font-size: 12.5px; padding: 2px 10px; min-height: 28px; }
 .lec-dashboard .db-btn.primary { background: var(--lec-accent); border-color: var(--lec-accent); color: var(--lec-on-accent); }
@@ -132,7 +133,7 @@
 .lec-dashboard .db-bar-r { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* 原型 .fld input{font-family:body;font-size:16px;line-height:1.45;padding:7px 10px;min-height:38px;border-radius:radius-2;background:surface};
  * focus: page bg + 1px inset accent ring (规格板 14.2 第 8 条) */
-.lec-dashboard .db-in { font: inherit; font-family: var(--lec-font-body); font-size: 16px; line-height: 1.45; width: 100%; min-width: 0; padding: 7px 10px; color: var(--lec-text); background: var(--lec-surface); border: 1px solid var(--lec-border); border-radius: var(--db-r); min-height: 38px; }
+.lec-dashboard .db-in { font: inherit; font-family: var(--lec-font-body); font-size: 16px; line-height: 1.45; width: 100%; min-width: 0; padding: 7px 10px; color: var(--lec-text); background: var(--lec-surface); border: 1px solid var(--lec-border); border-radius: var(--db-r); min-height: 38px; transition: border-color var(--lec-dur-fast) var(--lec-ease-out), background-color var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard textarea.db-in { resize: vertical; min-height: 76px; }
 .lec-dashboard .db-in::placeholder { color: var(--lec-text-muted); opacity: .8; }
 .lec-dashboard .db-in:focus, .lec-dashboard .pe-box:focus { outline: none; border-color: var(--lec-accent); background: var(--lec-bg); box-shadow: inset 0 0 0 1px var(--lec-accent); }
@@ -142,14 +143,14 @@
 .lec-dashboard .db-ck input { width: 16px; height: 16px; accent-color: var(--lec-accent); }
 /* 原型 .sw: 34 px row, 13 px; off = an empty pill with a 1.5px muted edge and a muted knob; on = accent */
 .lec-dashboard .db-sw { display: inline-flex; align-items: center; gap: 8px; font: inherit; font-size: 13px; background: none; border: 0; color: inherit; cursor: pointer; padding: 0; min-height: 34px; white-space: nowrap; }
-.lec-dashboard .db-sw i { position: relative; flex: none; width: 34px; height: 20px; border-radius: var(--db-pill); border: 1.5px solid var(--lec-text-muted); background: transparent; transition: background .15s; }
-.lec-dashboard .db-sw i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 11px; height: 11px; border-radius: 50%; background: var(--lec-text-muted); transition: transform .15s; }
+.lec-dashboard .db-sw i { position: relative; flex: none; width: 34px; height: 20px; border-radius: var(--db-pill); border: 1.5px solid var(--lec-text-muted); background: transparent; transition: background-color var(--lec-dur-fast) var(--lec-ease-out), border-color var(--lec-dur-fast) var(--lec-ease-out); }
+.lec-dashboard .db-sw i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 11px; height: 11px; border-radius: 50%; background: var(--lec-text-muted); transition: transform var(--lec-dur-fast) var(--lec-ease-out), background-color var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard .db-sw[aria-checked='true'] i { background: var(--lec-accent); border-color: var(--lec-accent); }
 .lec-dashboard .db-sw[aria-checked='true'] i::after { transform: translateX(14px); background: var(--lec-on-accent); }
 .lec-dashboard .db-sw:disabled { cursor: not-allowed; opacity: .55; }
-.lec-dashboard .db-icon { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 0; background: none; color: inherit; border-radius: var(--db-r-sm); cursor: pointer; }
+.lec-dashboard .db-icon { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 0; background: none; color: inherit; border-radius: var(--db-r-sm); cursor: pointer; transition: background-color var(--lec-dur-fast) var(--lec-ease-out), color var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard .db-icon:hover { background: color-mix(in srgb, var(--lec-text) 7%, transparent); }
-.lec-dashboard .db-chev { width: 8px; height: 8px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); }
+.lec-dashboard .db-chev { width: 8px; height: 8px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard [aria-expanded='true'] > .db-chev { transform: rotate(45deg); }
 .lec-dashboard .db-grip { width: 10px; height: 14px; background: radial-gradient(circle, currentColor 1.2px, transparent 1.4px) 0 0 / 5px 5px; color: var(--lec-text-muted); }
 .lec-dashboard .db-handle { cursor: grab; }
@@ -187,6 +188,7 @@
 .lec-dashboard .db-t tr { background: none; border: 0; }
 .lec-dashboard .db-t .n { text-align: right; white-space: nowrap; }
 .lec-dashboard .db-t td.n { font-family: var(--lec-font-mono); }
+.lec-dashboard .db-t tbody tr > td { transition: background-color var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard .db-t tbody tr:hover > td { background: var(--db-tint); }
 .lec-dashboard .db-t tr.cur td { background: var(--db-tint); }
 .lec-dashboard .db-t tr.sub td, .lec-dashboard .db-t tr.sub:hover td { background: var(--lec-surface); }
@@ -223,7 +225,7 @@
 /* ── tabs (原型 .tabs button{padding:7px 14px;min-height:36px;border-bottom:2px}; selected: text colour, 700, accent underline;
  * .tabs.in is the same strip with a smaller gap below — 规格板 14.2 第 9 条) ── */
 .lec-dashboard .db-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: var(--db-line); }
-.lec-dashboard .db-tabs [role='tab'] { font: inherit; font-size: 14px; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--lec-text-muted); padding: 7px 14px; cursor: pointer; min-height: 36px; display: inline-flex; gap: 6px; align-items: center; }
+.lec-dashboard .db-tabs [role='tab'] { font: inherit; font-size: 14px; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--lec-text-muted); padding: 7px 14px; cursor: pointer; min-height: 36px; display: inline-flex; gap: 6px; align-items: center; transition: color var(--lec-dur-fast) var(--lec-ease-out), background-color var(--lec-dur-fast) var(--lec-ease-out), border-color var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard .db-tabs [role='tab'][aria-selected='true'] { color: var(--lec-text); border-bottom-color: var(--lec-accent); font-weight: 700; }
 .lec-dashboard .db-tabs.in { margin: 0 0 8px; }
 
@@ -267,7 +269,7 @@
 /* ── overview groups ── */
 .lec-dashboard .db-groups { list-style: none; margin: 0; padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
 .lec-dashboard .db-groups li { min-width: 0; margin: 0; }
-.lec-dashboard .db-gt { display: grid; gap: 6px; width: 100%; text-align: left; font: inherit; color: inherit; padding: 12px 14px; border: var(--db-line); border-left: 4px solid var(--c); border-radius: var(--db-r); background: var(--lec-surface); cursor: pointer; }
+.lec-dashboard .db-gt { display: grid; gap: 6px; width: 100%; text-align: left; font: inherit; color: inherit; padding: 12px 14px; border: var(--db-line); border-left: 4px solid var(--c); border-radius: var(--db-r); background: var(--lec-surface); cursor: pointer; transition: background-color var(--lec-dur-fast) var(--lec-ease-out), border-color var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard .db-gt[aria-expanded='true'] { background: var(--db-tint); border-color: var(--lec-accent); border-left-color: var(--c); }
 .lec-dashboard .db-gh { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
 .lec-dashboard .db-gn { font-weight: 700; min-width: 0; line-height: 1.4; }
@@ -316,7 +318,7 @@
 
 /* ── look ── */
 .lec-dashboard .db-skins { display: flex; flex-wrap: wrap; gap: 12px; }
-.lec-dashboard .db-skinopt { display: grid; gap: 2px; text-align: left; font: inherit; color: inherit; padding: 10px 14px; min-width: 200px; border: 1px solid var(--lec-border); border-radius: var(--db-r); background: var(--lec-bg); cursor: pointer; }
+.lec-dashboard .db-skinopt { display: grid; gap: 2px; text-align: left; font: inherit; color: inherit; padding: 10px 14px; min-width: 200px; border: 1px solid var(--lec-border); border-radius: var(--db-r); background: var(--lec-bg); cursor: pointer; transition: border-color var(--lec-dur-fast) var(--lec-ease-out), background-color var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard .db-skinopt[aria-checked='true'] { border-color: var(--lec-accent); box-shadow: inset 0 0 0 1px var(--lec-accent); }
 .lec-dashboard .db-skinopt small { color: var(--lec-text-muted); }
 .lec-dashboard .db-mod { border-top: var(--db-line); }
@@ -337,7 +339,7 @@
 .lec-dashboard .db-dlg h3 { font-size: 15px; }
 .lec-dashboard .db-dbody { padding: 14px 16px; display: grid; gap: 10px; overflow: auto; max-height: calc(100vh - 200px); font-size: 13.5px; }
 .lec-dashboard .db-dlg footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 12px 16px; border-top: var(--db-line); }
-.lec-dashboard .db-toast { position: fixed; left: 50%; bottom: 18px; z-index: 50; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; max-width: min(92vw, 520px); padding: 8px 14px; border: 1px solid var(--lec-text); border-radius: var(--db-r); background: var(--lec-surface); color: var(--lec-text); font-size: 13px; transition: opacity .2s, transform .2s; }
+.lec-dashboard .db-toast { position: fixed; left: 50%; bottom: 18px; z-index: 50; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; max-width: min(92vw, 520px); padding: 8px 14px; border: 1px solid var(--lec-text); border-radius: var(--db-r); background: var(--lec-surface); color: var(--lec-text); font-size: 13px; transition: opacity var(--lec-dur-base) var(--lec-ease-out), transform var(--lec-dur-base) var(--lec-ease-out); }
 .lec-dashboard .db-toast.on { opacity: 1; transform: translate(-50%, 0); }
 
 /* ── datasheet skin: its own shapes (原型 「SKIN: datasheet」 block) ── */
@@ -549,12 +551,12 @@ html:has(.lec-dashboard .db-savebar) { scroll-padding-bottom: 72px; }
 [data-lec-theme='datasheet'] .lec-dashboard .db-ck input[type='checkbox']:indeterminate { background: var(--lec-text); border-color: var(--lec-text); }
 
 .lec-dashboard .db-tp { position: relative; display: inline-block; max-width: 100%; }
-.lec-dashboard .db-tp-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; min-width: 9.5em; max-width: 100%; padding: 5px 10px; border: var(--db-line); border-radius: var(--db-r-sm); background: var(--lec-surface); color: var(--lec-text); font: inherit; font-size: 13.5px; line-height: 1.3; text-align: left; cursor: pointer; }
+.lec-dashboard .db-tp-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; min-width: 9.5em; max-width: 100%; padding: 5px 10px; border: var(--db-line); border-radius: var(--db-r-sm); background: var(--lec-surface); color: var(--lec-text); font: inherit; font-size: 13.5px; line-height: 1.3; text-align: left; cursor: pointer; transition: border-color var(--lec-dur-fast) var(--lec-ease-out), background-color var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard .db-tp-btn:hover { border-color: var(--lec-text-muted); }
 .lec-dashboard .db-tp-btn:focus-visible, .lec-dashboard .db-tp-btn[aria-expanded='true'] { outline: none; border-color: var(--lec-accent); box-shadow: inset 0 0 0 1px var(--lec-accent); }
 .lec-dashboard .db-tp-btn.dirty { border-left: 3px solid var(--lec-accent); }
 .lec-dashboard .db-tp-btn .tn { flex: 1; white-space: nowrap; }
-.lec-dashboard .db-tp-btn .chev { width: 7px; height: 7px; margin: 0 2px 3px 6px; flex: none; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); opacity: .65; }
+.lec-dashboard .db-tp-btn .chev { width: 7px; height: 7px; margin: 0 2px 3px 6px; flex: none; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); opacity: .65; transition: transform var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard .db-tp-btn[aria-expanded='true'] .chev { transform: rotate(225deg); margin-bottom: -3px; }
 .lec-dashboard .db-ti { width: 16px; height: 16px; flex: none; color: var(--lec-text-muted); }
 .lec-dashboard .db-tp-list { position: fixed; z-index: 120; margin: 0; padding: 4px; list-style: none; min-width: 16em; max-width: calc(100vw - 16px); background: var(--lec-surface); color: var(--lec-text); border: var(--db-line); border-radius: var(--db-r-sm); box-shadow: 0 4px 12px color-mix(in srgb, var(--lec-text) 10%, transparent); outline: none; }
@@ -585,7 +587,7 @@ html:has(.lec-dashboard .db-savebar) { scroll-padding-bottom: 72px; }
 
 /* ── S6Z-3 Look: swatches, color picker and mini preview ── */
 .lec-dashboard .db-swatches { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 16px; }
-.lec-dashboard .db-swatch { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 2px 10px; align-items: center; padding: 8px 12px 8px 8px; border: 1px solid var(--lec-border); background: var(--lec-bg); cursor: pointer; text-align: left; font: inherit; color: inherit; border-radius: var(--db-r); min-width: 150px; }
+.lec-dashboard .db-swatch { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 2px 10px; align-items: center; padding: 8px 12px 8px 8px; border: 1px solid var(--lec-border); background: var(--lec-bg); cursor: pointer; text-align: left; font: inherit; color: inherit; border-radius: var(--db-r); min-width: 150px; transition: border-color var(--lec-dur-fast) var(--lec-ease-out), background-color var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard .db-swatch[aria-checked='true'] { border-color: var(--lec-accent); box-shadow: inset 0 0 0 1px var(--lec-accent); }
 .lec-dashboard .db-sq { grid-row: 1 / 3; width: 34px; height: 34px; border: 1px solid var(--lec-text-muted); display: grid; place-items: center; font: 700 14px var(--lec-font-heading); border-radius: var(--db-r-sm, 3px); }
 .lec-dashboard .db-swatch small { color: var(--lec-text-muted); font-size: 12px; }

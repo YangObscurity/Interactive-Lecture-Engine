@@ -138,15 +138,22 @@ const statusLabel = computed(() => t(STATUS_LABEL[status.value]))
       </div>
     </div>
 
-    <div v-if="item.items && item.items.length" class="items">
-      <template v-if="depth < 5">
-        <VPSidebarItem
-          v-for="i in item.items"
-          :key="i.text"
-          :item="i"
-          :depth="depth + 1"
-        />
-      </template>
+    <div
+      v-if="item.items && item.items.length"
+      class="items"
+      :aria-hidden="collapsed || undefined"
+      :inert="collapsed || undefined"
+    >
+      <div class="items-inner">
+        <template v-if="depth < 5">
+          <VPSidebarItem
+            v-for="i in item.items"
+            :key="i.text"
+            :item="i"
+            :depth="depth + 1"
+          />
+        </template>
+      </div>
     </div>
   </component>
 </template>
@@ -154,6 +161,7 @@ const statusLabel = computed(() => t(STATUS_LABEL[status.value]))
 <style scoped>
 .VPSidebarItem.level-0 {
   padding-bottom: 24px;
+  transition: padding-bottom var(--lec-dur-base) var(--lec-ease-out);
 }
 
 .VPSidebarItem.collapsed.level-0 {
@@ -177,7 +185,7 @@ const statusLabel = computed(() => t(STATUS_LABEL[status.value]))
   left: -17px;
   width: 2px;
   border-radius: 2px;
-  transition: background-color 0.25s;
+  transition: background-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .VPSidebarItem.level-2.is-active > .item > .indicator,
@@ -208,12 +216,21 @@ const statusLabel = computed(() => t(STATUS_LABEL[status.value]))
   margin-top: 4px;
 }
 
+.lec-status-box :deep(span),
+.lec-status-box :deep(i),
+.lec-status-box :deep(svg) {
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out);
+}
+
 .text {
   flex-grow: 1;
   padding: 4px 0;
   line-height: 24px;
   font-size: 14px;
-  transition: color 0.25s;
+  transition: color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 /* S6Y F1: lecture rows follow spec board 05 (.side a.link: 5px 8px, line 1.45 -> 30.3px) instead of VitePress' 4px / 24px */
@@ -282,7 +299,7 @@ const statusLabel = computed(() => t(STATUS_LABEL[status.value]))
   height: 32px;
   color: var(--vp-c-text-3);
   cursor: pointer;
-  transition: color 0.25s;
+  transition: color var(--lec-dur-fast) var(--lec-ease-out);
   flex-shrink: 0;
 }
 
@@ -298,23 +315,54 @@ const statusLabel = computed(() => t(STATUS_LABEL[status.value]))
   font-size: 18px;
   /*rtl:ignore*/
   transform: rotate(90deg);
-  transition: transform 0.25s;
+  transition: transform var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .VPSidebarItem.collapsed .caret-icon {
   transform: rotate(0)/*rtl:rotate(180deg)*/;
 }
 
-.VPSidebarItem.level-1 .items,
-.VPSidebarItem.level-2 .items,
-.VPSidebarItem.level-3 .items,
-.VPSidebarItem.level-4 .items,
-.VPSidebarItem.level-5 .items {
-  border-left: 1px solid var(--vp-c-divider);
-  padding-left: 16px;
+.items {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--lec-dur-base) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    visibility 0s linear 0s;
 }
 
-.VPSidebarItem.collapsed .items {
-  display: none;
+.items-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.VPSidebarItem.level-1 > .items,
+.VPSidebarItem.level-2 > .items,
+.VPSidebarItem.level-3 > .items,
+.VPSidebarItem.level-4 > .items,
+.VPSidebarItem.level-5 > .items {
+  border-left: 1px solid var(--vp-c-divider);
+}
+
+.VPSidebarItem.level-1 > .items > .items-inner,
+.VPSidebarItem.level-2 > .items > .items-inner,
+.VPSidebarItem.level-3 > .items > .items-inner,
+.VPSidebarItem.level-4 > .items > .items-inner,
+.VPSidebarItem.level-5 > .items > .items-inner {
+  margin-left: -1px;
+  padding-left: 17px;
+}
+
+.VPSidebarItem.collapsed > .items {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--lec-dur-base) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-snap),
+    visibility 0s linear var(--lec-dur-base);
 }
 </style>

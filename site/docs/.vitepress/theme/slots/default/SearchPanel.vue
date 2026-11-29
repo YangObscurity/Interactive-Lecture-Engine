@@ -309,6 +309,10 @@ watch(
   background: transparent;
   color: var(--lec-text-muted);
   cursor: pointer;
+  transition:
+    color var(--lec-dur-instant) var(--lec-ease-out),
+    border-color var(--lec-dur-instant) var(--lec-ease-out),
+    background-color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .sp-clear:hover {
@@ -357,7 +361,7 @@ watch(
   display: block;
   height: 100%;
   background: var(--lec-accent);
-  transition: width 0.15s linear;
+  transition: width var(--lec-dur-fast) linear;
 }
 
 .sp-scope {
@@ -380,6 +384,10 @@ watch(
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+  transition:
+    background-color var(--lec-dur-instant) var(--lec-ease-out),
+    border-color var(--lec-dur-instant) var(--lec-ease-out),
+    color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .sp-scope-btn.on {
@@ -431,6 +439,10 @@ watch(
   font-size: 12px;
   padding: 4px 12px;
   cursor: pointer;
+  transition:
+    border-color var(--lec-dur-instant) var(--lec-ease-out),
+    color var(--lec-dur-instant) var(--lec-ease-out),
+    background-color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .sp-retry-btn:hover,
@@ -474,6 +486,9 @@ watch(
   cursor: pointer;
   text-decoration: none;
   color: inherit;
+  transition:
+    background-color var(--lec-dur-instant) var(--lec-ease-out),
+    border-color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .sp-hit:hover,

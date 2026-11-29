@@ -196,6 +196,10 @@ async function go(page: DashboardPageId, tab?: string, fromHistory = false): Pro
   window.scrollTo({ top: 0 })
 }
 
+function onPageEnter(): void {
+  document.querySelector<HTMLElement>('.db-main h2')?.focus?.()
+}
+
 function setTab(tab: string): void {
   dashboardState.tabs[dashboardState.page] = tab
   writeHash()
@@ -606,16 +610,18 @@ const pageProps = computed<Record<string, unknown>>(() => {
             {{ t('dsh.rebuild.dismiss') }}
           </button>
         </div>
-        <component
-          :is="PAGES[dashboardState.page]"
-          :key="dashboardState.page"
-          v-bind="pageProps"
-          @go="go"
-          @tab="setTab"
-          @retry="loadAdmin()"
-          @status="(s: DevDashboardStatus) => (devStatus = s)"
-          @logged-out="handleLoggedOut()"
-        />
+        <Transition name="lec-fade" mode="out-in" @after-enter="onPageEnter">
+          <component
+            :is="PAGES[dashboardState.page]"
+            :key="dashboardState.page"
+            v-bind="pageProps"
+            @go="go"
+            @tab="setTab"
+            @retry="loadAdmin()"
+            @status="(s: DevDashboardStatus) => (devStatus = s)"
+            @logged-out="handleLoggedOut()"
+          />
+        </Transition>
       </main>
     </div>
 

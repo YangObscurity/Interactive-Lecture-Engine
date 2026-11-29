@@ -312,9 +312,11 @@ onBeforeUnmount(() => {
     </button>
 
     <Teleport to="body">
-      <div v-if="isOpen" ref="backdropRef" class="lec-search-backdrop" @mousedown.self="closeSearch">
-        <LecSlot name="SearchPanel" v-bind="panelProps" />
-      </div>
+      <Transition name="lec-modal">
+        <div v-if="isOpen" ref="backdropRef" class="lec-search-backdrop" @mousedown.self="closeSearch">
+          <LecSlot name="SearchPanel" v-bind="panelProps" />
+        </div>
+      </Transition>
     </Teleport>
   </div>
 </template>
@@ -339,6 +341,10 @@ onBeforeUnmount(() => {
   font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .lec-search-btn:hover,

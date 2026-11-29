@@ -135,7 +135,11 @@ onUnmounted(() => {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
   user-select: none;
 }
 
@@ -143,6 +147,10 @@ onUnmounted(() => {
   border-color: var(--vp-c-brand-1);
   color: var(--vp-c-text-1);
   background: var(--vp-c-bg-elv);
+}
+
+.reading-mode-nav-btn:active {
+  transform: scale(0.97);
 }
 
 .reading-mode-nav-btn.is-active,

@@ -96,10 +96,26 @@ function openSearch(): void {
   color: var(--lec-accent);
   text-decoration: none;
   cursor: pointer;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
+}
+.lec-nf-btn:hover {
+  background: var(--lec-accent-tint);
 }
 .lec-nf-btn.is-primary {
   background: var(--lec-accent);
   color: var(--lec-on-accent);
+}
+.lec-nf-btn.is-primary:hover {
+  background: var(--lec-accent);
+  opacity: 0.9;
+}
+.lec-nf-btn:active {
+  transform: scale(0.97);
 }
 .lec-nf-btn:focus-visible {
   outline: var(--lec-line-heavy) solid var(--lec-accent);

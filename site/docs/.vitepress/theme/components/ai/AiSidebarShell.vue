@@ -391,7 +391,9 @@ onUnmounted(() => {
 /* 唤出条淡入淡出动画 */
 .ai-trigger-fade-enter-active,
 .ai-trigger-fade-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    opacity var(--lec-dur-base) var(--lec-ease-out),
+    transform var(--lec-dur-base) var(--lec-ease-out);
 }
 .ai-trigger-fade-enter-from,
 .ai-trigger-fade-leave-to {
@@ -410,7 +412,7 @@ onUnmounted(() => {
 }
 .ai-fade-enter-active,
 .ai-fade-leave-active {
-  transition: opacity 0.22s ease;
+  transition: opacity var(--lec-dur-base) var(--lec-ease-out);
 }
 .ai-fade-enter-from,
 .ai-fade-leave-to {
@@ -426,7 +428,9 @@ onUnmounted(() => {
   background-color: var(--lec-bg);
   box-sizing: border-box;
   transform: translateX(100%);
-  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.28s;
+  transition:
+    transform var(--lec-dur-slow) var(--lec-ease-out),
+    visibility var(--lec-dur-slow);
   visibility: hidden;
   pointer-events: none;
 }
@@ -457,7 +461,10 @@ onUnmounted(() => {
   height: 48px;
   border-radius: var(--lec-radius-1);
   background: var(--lec-border);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    height var(--lec-dur-fast) var(--lec-ease-out),
+    width var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .ai-resizer-handle:hover .ai-resizer-line,
@@ -486,7 +493,11 @@ onUnmounted(() => {
   cursor: pointer;
   z-index: 60;
   color: var(--lec-text-muted);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-fast) var(--lec-ease-out);
   padding: 0;
   outline: none;
 }
@@ -527,9 +538,10 @@ onUnmounted(() => {
   height: calc(100vh - var(--vp-nav-height, 64px));
   border-left: 1px solid var(--lec-border);
   z-index: 50;
-  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
-              width 0.28s cubic-bezier(0.16, 1, 0.3, 1),
-              visibility 0.28s;
+  transition:
+    transform var(--lec-dur-slow) var(--lec-ease-out),
+    width var(--lec-dur-slow) var(--lec-ease-in-out),
+    visibility var(--lec-dur-slow);
 }
 
 /* 移动端/窄屏滑出抽屉规格 */
@@ -603,7 +615,10 @@ onUnmounted(() => {
   background: transparent;
   color: var(--lec-text-muted);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .ai-close-btn:hover {
@@ -689,7 +704,7 @@ onUnmounted(() => {
   /* 沉浸阅读模式联动：阅读模式切换按钮平滑让位 */
   html.has-ai-split #lecture-reading-btn {
     right: calc(var(--lec-ai-width, 400px) + 20px) !important;
-    transition: right 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: right var(--lec-dur-slow) var(--lec-ease-in-out);
   }
 
   /* 拖拽过程中禁用阅读按钮过渡，确保极致跟手 */

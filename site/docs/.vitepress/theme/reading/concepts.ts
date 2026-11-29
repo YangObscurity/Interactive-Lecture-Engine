@@ -11,6 +11,7 @@
  */
 import type { PageFeature } from '../core/types'
 import { CHARTS_SETTLED_EVENT, type ChartsSettledDetail } from '../core/lifecycle'
+import { prefersReducedMotion, readMotionMs } from '../core/motion'
 import { normalisePath } from '../core/route'
 import { getAccess, lectureAccessOf } from '../access/store'
 import { tierBasePath } from '../../access/tiers'
@@ -331,19 +332,64 @@ export const conceptsFeature: PageFeature = {
     let hoverToken = 0
 
     let hideTimer = 0
+    let closeTimer = 0
+    let openRaf = 0
+    let closeTransitionHandler: ((ev: TransitionEvent) => void) | null = null
+
+    const cancelClosing = () => {
+      if (openRaf) {
+        window.cancelAnimationFrame(openRaf)
+        openRaf = 0
+      }
+      if (closeTimer) {
+        window.clearTimeout(closeTimer)
+        closeTimer = 0
+      }
+      if (closeTransitionHandler && cardEl) {
+        cardEl.removeEventListener('transitionend', closeTransitionHandler)
+        closeTransitionHandler = null
+      }
+    }
 
     const cancelHide = () => {
       if (hideTimer) {
         window.clearTimeout(hideTimer)
         hideTimer = 0
       }
+      if (cardEl && cardEl.dataset.state === 'closing') {
+        cancelClosing()
+        cardEl.dataset.state = 'open'
+      }
     }
 
-    const hideCard = () => {
+    const hideCard = (immediate = false) => {
       cancelHide()
+      cancelClosing()
       hoverToken++
       activeAnchor = null
-      if (cardEl) cardEl.hidden = true
+      if (!cardEl || cardEl.hidden) return
+      const card = cardEl
+      const durMs = immediate || prefersReducedMotion() ? 0 : readMotionMs('--lec-dur-fast', 150)
+      if (durMs <= 0) {
+        card.removeAttribute('data-state')
+        card.hidden = true
+        return
+      }
+      card.dataset.state = 'closing'
+      const finishClose = () => {
+        cancelClosing()
+        if (cardEl === card) {
+          card.removeAttribute('data-state')
+          card.hidden = true
+        }
+      }
+      closeTransitionHandler = (ev: TransitionEvent) => {
+        if (ev.target === card && (ev.propertyName === 'opacity' || ev.propertyName === 'transform')) {
+          finishClose()
+        }
+      }
+      card.addEventListener('transitionend', closeTransitionHandler)
+      closeTimer = window.setTimeout(finishClose, durMs + 30)
     }
 
     // leaving the word or the card hides it after a short pause, so the pointer can cross the gap onto the card's link
@@ -410,8 +456,20 @@ export const conceptsFeature: PageFeature = {
         const entry = items[slug]
         if (!entry) return
         const card = ensureCard()
+        const wasOpen = !card.hidden && card.dataset.state === 'open'
+        cancelClosing()
         renderEntry(card, entry, anchor.getAttribute('href') || '')
         positionTooltipCard(card, anchor)
+        if (wasOpen || prefersReducedMotion()) {
+          card.dataset.state = 'open'
+        } else {
+          card.removeAttribute('data-state')
+          openRaf = window.requestAnimationFrame(() => {
+            openRaf = 0
+            if (signal.aborted || cardEl !== card || card.hidden || activeAnchor !== anchor) return
+            card.dataset.state = 'open'
+          })
+        }
       })
     }
 
@@ -501,6 +559,7 @@ export const conceptsFeature: PageFeature = {
 
     ctx.defer(() => {
       cancelHide()
+      cancelClosing()
       hoverToken++
       if (cardEl) {
         cardEl.remove()

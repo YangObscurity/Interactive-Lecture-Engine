@@ -524,7 +524,11 @@ onUnmounted(() => {
   border: var(--lec-line-hair) solid transparent;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
   line-height: 1.2;
 }
 
@@ -571,14 +575,22 @@ onUnmounted(() => {
 }
 
 /* 动效过渡 */
-.ai-pill-fade-enter-active,
+.ai-pill-fade-enter-active {
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-fast) var(--lec-ease-out);
+}
+
 .ai-pill-fade-leave-active {
-  transition: opacity 0.15s ease, transform 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    opacity var(--lec-dur-instant) var(--lec-ease-snap),
+    transform var(--lec-dur-instant) var(--lec-ease-snap);
+  pointer-events: none;
 }
 
 .ai-pill-fade-enter-from,
 .ai-pill-fade-leave-to {
   opacity: 0;
-  transform: translateY(4px) scale(0.96);
+  transform: translateY(var(--lec-dist-sm)) scale(0.96);
 }
 </style>

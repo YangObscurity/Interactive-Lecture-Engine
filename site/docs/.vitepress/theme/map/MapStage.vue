@@ -168,8 +168,15 @@ watch(vp.transform, (tr) => emit('commit', tr))
   border: 1px solid var(--lec-border);
   border-radius: var(--lec-radius-2, 6px);
   pointer-events: none;
+  opacity: 1;
+  transition:
+    opacity var(--lec-dur-base) var(--lec-ease-out),
+    visibility var(--lec-dur-base) var(--lec-ease-out);
 }
-.lec-map-hint-off { visibility: hidden; }
+.lec-map-hint-off {
+  opacity: 0;
+  visibility: hidden;
+}
 @media (prefers-reduced-motion: reduce) {
   .lec-map * { transition: none !important; }
 }

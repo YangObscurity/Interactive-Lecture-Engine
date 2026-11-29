@@ -431,6 +431,7 @@ export const en: Messages = {
   'settings.fontSerif': 'Serif',
   'settings.fontSans': 'Sans',
   'settings.groupDesc': 'Open descriptions on group pages by default',
+  'settings.reducedMotion': 'Reduce motion',
   'settings.themeJson': 'Import theme JSON',
   'settings.themeJsonPick': 'Import theme…',
   'settings.themeNameReader': 'Reader',

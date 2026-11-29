@@ -15,6 +15,7 @@ import type PhotoSwipe from 'photoswipe'
 import type { PhotoSwipeOptions, SlideData } from 'photoswipe'
 import { currentLang, translate } from '../../i18n/index.ts'
 import type { MessageKey } from '../../i18n/index.ts'
+import { prefersReducedMotion, readMotionMs } from '../core/motion'
 import { chartBody, fitInlineSvg, svgNaturalSize } from './dom'
 import { figExtras } from './state'
 import type { EChartsInstanceLike } from './state'
@@ -918,7 +919,9 @@ function startViewer(
     bgClickAction: 'close',
     imageClickAction: 'zoom',
     tapAction: 'close',
-    showHideAnimationType: 'none',
+    showHideAnimationType: prefersReducedMotion() ? 'none' : 'fade',
+    showAnimationDuration: readMotionMs('--lec-dur-base', 200),
+    hideAnimationDuration: readMotionMs('--lec-dur-fast', 140),
     maxZoomLevel: 8,
     paddingFn: (_viewportSize, itemData) =>
       (itemData as InternalSlideData).isCanvas
@@ -990,11 +993,11 @@ function startViewer(
     if (!slide) return
     const center = { x: pswp.viewportSize.x / 2, y: pswp.viewportSize.y / 2 }
     if (mode === 'reset') {
-      slide.zoomTo(slide.zoomLevels.fit, center, 150)
+      slide.zoomTo(slide.zoomLevels.fit, center, readMotionMs('--lec-dur-fast', 150))
     } else {
       const factor = mode === 'in' ? 1.3 : 1 / 1.3
       const next = Math.max(slide.zoomLevels.min, Math.min(slide.zoomLevels.max, slide.currZoomLevel * factor))
-      slide.zoomTo(next, center, 120)
+      slide.zoomTo(next, center, readMotionMs('--lec-dur-fast', 120))
     }
   }
 

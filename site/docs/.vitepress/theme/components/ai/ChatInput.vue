@@ -456,7 +456,10 @@ onUnmounted(() => {
   color: var(--lec-text-muted);
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out);
   user-select: none;
 }
 
@@ -557,7 +560,7 @@ onUnmounted(() => {
   border: 1px solid var(--lec-border);
   border-radius: var(--lec-radius-1);
   background: var(--lec-surface);
-  transition: border-color 0.2s ease;
+  transition: border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .input-box-container:focus-within {
@@ -618,7 +621,11 @@ onUnmounted(() => {
   font-size: 11.5px;
   color: var(--lec-text-muted);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .tool-btn:hover:not(:disabled) {
@@ -657,7 +664,11 @@ onUnmounted(() => {
   border-radius: var(--lec-radius-1);
   font-size: 12px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .send-btn {
@@ -724,6 +735,10 @@ onUnmounted(() => {
   line-height: 1.3;
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .quick-action-btn:hover:not(:disabled) {

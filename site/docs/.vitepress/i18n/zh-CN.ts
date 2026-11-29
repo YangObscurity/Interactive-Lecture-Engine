@@ -438,6 +438,7 @@ export const zhCN = {
   'settings.fontSerif': '衬线',
   'settings.fontSans': '无衬线',
   'settings.groupDesc': '组页默认展开“说明”',
+  'settings.reducedMotion': '减少动态效果',
   'settings.themeJson': '导入主题 JSON',
   'settings.themeJsonPick': '导入主题…',
   'settings.themeNameReader': '阅读',

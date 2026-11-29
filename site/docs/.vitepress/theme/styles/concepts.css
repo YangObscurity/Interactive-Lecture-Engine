@@ -11,6 +11,7 @@
   text-decoration: underline dotted var(--lec-accent) 1.5px;
   text-underline-offset: 4px;
   cursor: pointer;
+  transition: color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 html[data-lec-theme='datasheet'] .vp-doc a.lec-term {
@@ -48,6 +49,25 @@ html[data-lec-theme='datasheet'] .vp-doc a.lec-term {
   font-family: var(--lec-font-heading);
   font-size: 13px;
   line-height: 1.6;
+  opacity: 0;
+  transform: translateY(var(--lec-dist-sm));
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-fast) var(--lec-ease-out);
+}
+
+.lec-tcard[data-state='open'] {
+  opacity: 1;
+  transform: none;
+}
+
+.lec-tcard[data-state='closing'] {
+  opacity: 0;
+  transform: translateY(var(--lec-dist-sm));
+  pointer-events: none;
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-snap),
+    transform var(--lec-dur-fast) var(--lec-ease-snap);
 }
 
 .lec-tcard[hidden] {
@@ -129,6 +149,9 @@ html[data-lec-theme='datasheet'] .lec-tcard {
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .lec-concept-back:hover,
@@ -303,6 +326,10 @@ html[data-lec-theme='datasheet'] .lec-concept-header .lec-tb-spec th {
   font-size: 0.8rem;
   font-weight: 500;
   cursor: pointer;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .lec-cbtn:hover:not(:disabled) {
@@ -434,6 +461,7 @@ html[data-lec-theme='datasheet'] .lec-concept-header .lec-tb-spec th {
   color: var(--lec-text);
   text-decoration: none;
   overflow-wrap: anywhere;
+  transition: border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .lec-cpanel-card:hover,
@@ -515,6 +543,9 @@ html[data-lec-theme='datasheet'] .lec-concept-related-link {
   color: var(--lec-text);
   text-decoration: none;
   font-size: 0.875rem;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .lec-concept-related-link:hover,

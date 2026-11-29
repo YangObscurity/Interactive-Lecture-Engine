@@ -10,6 +10,7 @@ import { THEME_RUNTIME } from 'virtual:lecture-theme'
 import { translate, type LangCode } from '../../i18n/index.ts'
 import { useT } from '../../i18n/useT.ts'
 import { siteLangs, switchTarget } from '../core/langLinks'
+import { triggerThemeSwitchTransition } from '../core/motion'
 import { setReaderLang } from '../core/readerLang'
 import { getRaw, setRaw } from '../core/storage'
 import { PROSE_SIZES, type ProseSize } from '../tokens/contract'
@@ -82,6 +83,7 @@ const draftCustomHue = ref(42)
 const draftCustomLightness = ref(95)
 const draftCustomEnabled = ref(false)
 const draftGroupDesc = ref(true)
+const draftReducedMotion = ref(false)
 const draftThemeLayer = ref<ThemeLayer | null>(null)
 
 // Theme JSON import feedback
@@ -244,6 +246,7 @@ function loadDraftFromCommitted(): void {
   draftDark.value = isDark.value
   draftThemeLayer.value = readReaderThemeLayer()
   draftGroupDesc.value = getRaw('groupDesc') !== '0'
+  draftReducedMotion.value = draftPrefs.value.reducedMotion === true
 
   const ct = readCustomTint()
   if (ct) {
@@ -283,6 +286,7 @@ function selectLanguage(code: LangCode): void {
 }
 
 function selectTheme(id: string): void {
+  triggerThemeSwitchTransition()
   draftPrefs.value = { ...draftPrefs.value, theme: id }
   if (id !== 'reader') {
     draftCustomEnabled.value = false
@@ -292,6 +296,7 @@ function selectTheme(id: string): void {
 }
 
 function selectAppearance(mode: string): void {
+  triggerThemeSwitchTransition()
   if (mode === 'dark') {
     draftDark.value = true
     isDark.value = true
@@ -328,6 +333,7 @@ function onCustomTintInput(): void {
 }
 
 function resetCustomTint(): void {
+  triggerThemeSwitchTransition()
   draftCustomEnabled.value = false
   previewDraft()
 }
@@ -343,6 +349,14 @@ function stepSize(delta: -1 | 1): void {
 
 function selectFont(font: BodyFont): void {
   draftPrefs.value = { ...draftPrefs.value, bodyFont: font }
+  previewDraft()
+}
+
+function onReducedMotionChange(): void {
+  draftPrefs.value = {
+    ...draftPrefs.value,
+    reducedMotion: draftReducedMotion.value ? true : undefined,
+  }
   previewDraft()
 }
 
@@ -409,6 +423,7 @@ async function onThemeFilePicked(e: Event): Promise<void> {
 }
 
 function resetThemeLayer(): void {
+  triggerThemeSwitchTransition()
   draftThemeLayer.value = null
   themeImportMsg.value = ''
   themeImportError.value = false
@@ -423,6 +438,7 @@ function saveSettings(): void {
     tint: draftPrefs.value.tint ?? null,
     fontSize: draftPrefs.value.fontSize ?? null,
     bodyFont: draftPrefs.value.bodyFont ?? null,
+    reducedMotion: draftReducedMotion.value ? true : null,
   })
   isDark.value = draftDark.value
 
@@ -478,7 +494,8 @@ function saveSettings(): void {
 }
 
 function restoreDefaults(): void {
-  writePrefs({ theme: null, tint: null, fontSize: null, bodyFont: null })
+  triggerThemeSwitchTransition()
+  writePrefs({ theme: null, tint: null, fontSize: null, bodyFont: null, reducedMotion: null })
   const defDark = THEME_RUNTIME.defaultBase === 'dark'
   draftDark.value = defDark
   isDark.value = defDark
@@ -548,6 +565,7 @@ function onByokStatusEvent(): void {
 
 watch(isDark, (dark) => {
   if (!isOpen.value) {
+    triggerThemeSwitchTransition()
     syncCommittedToRoot()
   }
   // S6Y F6 (audit-spec #22): keep VitePress' appearance switch in step (aria-checked) after the patch of this change
@@ -599,15 +617,16 @@ onUnmounted(() => {
       <span class="rs-btn-text">{{ t('settings.btnLabel') }}</span>
     </button>
 
-    <div
-      v-if="isOpen"
-      ref="panelRef"
-      class="rs-panel"
-      data-lec-settings-panel
-      role="dialog"
-      aria-modal="false"
-      :aria-label="t('settings.panelTitle')"
-    >
+    <Transition name="lec-pop">
+      <div
+        v-if="isOpen"
+        ref="panelRef"
+        class="rs-panel"
+        data-lec-settings-panel
+        role="dialog"
+        aria-modal="false"
+        :aria-label="t('settings.panelTitle')"
+      >
       <header class="rs-head">
         <span class="rs-title">{{ t('settings.panelTitle') }}</span>
         <button
@@ -861,6 +880,22 @@ onUnmounted(() => {
           </label>
         </section>
 
+        <!-- Reduced motion preference -->
+        <section class="rs-group" data-lec-setting="reduced-motion">
+          <label class="rs-label-row rs-switch-row">
+            <span class="rs-switch-text">{{ t('settings.reducedMotion') }}</span>
+            <input
+              v-model="draftReducedMotion"
+              type="checkbox"
+              role="switch"
+              :aria-checked="draftReducedMotion"
+              class="rs-switch"
+              data-lec-reduced-motion
+              @change="onReducedMotionChange"
+            />
+          </label>
+        </section>
+
         <!-- BYOK Companion Model (hidden when companion.adapter === 'off') -->
         <fieldset v-if="showByokSection" class="rs-byok-fieldset" data-lec-setting="byok">
           <legend>{{ t('settings.byokLegend') }}</legend>
@@ -994,7 +1029,8 @@ onUnmounted(() => {
           </button>
         </div>
       </footer>
-    </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -1021,6 +1057,10 @@ onUnmounted(() => {
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .rs-nav-btn:hover,
@@ -1074,6 +1114,11 @@ onUnmounted(() => {
   line-height: 1;
   cursor: pointer;
   padding: 2px 6px;
+  transition: color var(--lec-dur-instant) var(--lec-ease-out);
+}
+
+.rs-close:hover {
+  color: var(--lec-text);
 }
 
 .rs-body {
@@ -1129,6 +1174,10 @@ onUnmounted(() => {
   font-size: 13px;
   line-height: normal;
   cursor: pointer;
+  transition:
+    border-color var(--lec-dur-instant) var(--lec-ease-out),
+    background-color var(--lec-dur-instant) var(--lec-ease-out),
+    color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .rs-pill:disabled {
@@ -1161,6 +1210,10 @@ onUnmounted(() => {
   color: var(--lec-text);
   font-size: 14px;
   cursor: pointer;
+  transition:
+    border-color var(--lec-dur-instant) var(--lec-ease-out),
+    background-color var(--lec-dur-instant) var(--lec-ease-out),
+    color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .rs-step-btn:disabled {
@@ -1242,7 +1295,9 @@ onUnmounted(() => {
   border: 1.5px solid var(--lec-border);
   background: var(--lec-surface);
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .rs-switch::after {
@@ -1254,7 +1309,9 @@ onUnmounted(() => {
   height: 12px;
   border-radius: var(--lec-status-radius, 50%);
   background: var(--lec-text-muted);
-  transition: transform 0.15s, background 0.15s;
+  transition:
+    transform var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .rs-switch:hover {
@@ -1315,7 +1372,9 @@ onUnmounted(() => {
   display: inline-grid;
   place-content: center;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition:
+    background-color var(--lec-dur-instant) var(--lec-ease-out),
+    border-color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .rs-check-row input[type='checkbox']:hover {

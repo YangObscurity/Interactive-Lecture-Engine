@@ -314,10 +314,12 @@ watch(access.version, (v) => {
           <AtlasMap v-if="mapMode === 'atlas'" :curriculum="curData" :site-name="heroSiteName" :default-preset="atlasPreset" :group-href="(dir: string) => withBase(`${prefix}/${dir}/`)" @ready="onMapReady('atlas')" />
           <CanvasMap v-else :curriculum="curData" :group-href="(dir: string) => withBase(`${prefix}/${dir}/`)" @ready="onMapReady('graph')" />
         </div>
-        <div v-if="!mapShown" class="hb-map-mask" role="status" data-map-mask>
-          <span class="hb-map-spinner" aria-hidden="true"></span>
-          <span class="hb-map-mask-text">{{ t('home.map.loading') }}</span>
-        </div>
+        <Transition name="lec-fade">
+          <div v-if="!mapShown" class="hb-map-mask" role="status" data-map-mask>
+            <span class="hb-map-spinner" aria-hidden="true"></span>
+            <span class="hb-map-mask-text">{{ t('home.map.loading') }}</span>
+          </div>
+        </Transition>
       </div>
     </section>
 
@@ -379,7 +381,7 @@ html[data-home-map]:not([data-hydrated='1']) .hb-map-titles {
 }
 .hb-map-region.is-shown .hb-map-body {
   visibility: visible;
-  animation: hb-map-in 0.16s ease-out;
+  animation: hb-map-in var(--lec-dur-base) var(--lec-ease-out);
 }
 .hb-map-mask {
   position: absolute;
@@ -451,10 +453,18 @@ html[data-home-map]:not([data-hydrated='1']) .hb-map-titles {
   border: 1px solid var(--lec-border);
   border-radius: var(--lec-radius-1, 4px);
   cursor: pointer;
+  transition:
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
 }
 .hb-mode-btn:hover {
   color: var(--lec-accent);
   border-color: var(--lec-accent);
+}
+.hb-mode-btn:active {
+  transform: scale(0.97);
 }
 .hb-mode-btn[aria-pressed='true'] {
   color: var(--lec-bg);

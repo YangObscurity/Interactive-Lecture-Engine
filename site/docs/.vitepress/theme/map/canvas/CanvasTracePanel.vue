@@ -49,13 +49,14 @@ defineEmits<{
 </script>
 
 <template>
-  <aside
-    v-if="lock"
-    id="focusbar"
-    class="lec-map-panel cv-trace"
-    :aria-label="labels.ariaLabel"
-    @pointerleave="$emit('hover-item', null)"
-  >
+  <Transition name="lec-panel-right">
+    <aside
+      v-if="lock"
+      id="focusbar"
+      class="lec-map-panel cv-trace"
+      :aria-label="labels.ariaLabel"
+      @pointerleave="$emit('hover-item', null)"
+    >
     <template v-if="lock.type === 'node' && lockedLecture">
       <header>
         <span class="k">{{ labels.tracing }}</span>
@@ -130,7 +131,8 @@ defineEmits<{
       </ul>
       <p class="hint">{{ labels.pairHint }}</p>
     </template>
-  </aside>
+    </aside>
+  </Transition>
 </template>
 
 <style scoped>
@@ -173,6 +175,9 @@ defineEmits<{
   padding: 0 6px;
   border-radius: var(--lec-radius-1, 4px);
   font-size: 12px;
+  transition:
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 .cv-trace .x:hover { color: var(--lec-accent); background: var(--lec-accent-tint); }
 .cv-trace .it {
@@ -189,6 +194,10 @@ defineEmits<{
   border-radius: var(--lec-radius-1, 4px);
   cursor: pointer;
   font: inherit;
+  transition:
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 .cv-trace .it:hover, .cv-trace li:hover .it { background: var(--lec-accent-tint); color: var(--lec-accent); }
 .cv-trace .it span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -208,6 +217,10 @@ defineEmits<{
   padding: 2px 7px;
   cursor: pointer;
   flex: none;
+  transition:
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 .cv-trace .tr:hover { color: var(--lec-accent); border-color: var(--lec-accent); }
 .cv-trace .st {

@@ -259,6 +259,11 @@
   font: 500 14px var(--lec-font-heading);
   text-decoration: none;
   cursor: pointer;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out);
 }
 .gp-btn span {
   overflow: hidden;
@@ -356,6 +361,11 @@
   color: var(--lec-accent);
   font: 500 13px var(--lec-font-heading);
   cursor: pointer;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out);
 }
 .gp .gp-tool-btn[aria-pressed='true'] {
   background: var(--lec-accent);
@@ -393,8 +403,8 @@
   visibility: hidden;
   pointer-events: none;
   transition:
-    opacity 0.15s,
-    visibility 0.15s;
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    visibility var(--lec-dur-fast) var(--lec-ease-out);
 }
 .gp-toast.on {
   opacity: 1;
@@ -425,6 +435,11 @@
   color: var(--lec-text);
   font: 500 12.5px var(--lec-font-heading);
   cursor: pointer;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out);
 }
 .gp .gp-batchbar button:disabled {
   opacity: 0.45;
@@ -510,7 +525,10 @@
   font-weight: 400;
   text-decoration: none !important;
   user-select: none;
-  transition: opacity 0.12s;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out);
 }
 .gp-lc .no {
   flex: none;
@@ -617,6 +635,9 @@
 .gp-edges path {
   fill: none;
   stroke-width: 1.5;
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    stroke-opacity var(--lec-dur-fast) var(--lec-ease-out);
 }
 .gp-edges .e-pre {
   stroke: var(--lec-accent);
