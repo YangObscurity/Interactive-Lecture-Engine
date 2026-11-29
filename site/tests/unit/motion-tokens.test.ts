@@ -20,6 +20,7 @@ import {
   THEME_SWITCH_CLASS,
   prefersReducedMotion,
   readMotionMs,
+  readRawMotionMs,
   resetMotionStateForTests,
   routeTransitionFeature,
   triggerThemeSwitchTransition,
@@ -110,28 +111,31 @@ describe('core/motion helpers', () => {
 
     document.documentElement.setAttribute(MOTION_ATTR, MOTION_REDUCED)
     expect(readMotionMs('--lec-dur-base', 220)).toBe(0)
+    expect(readRawMotionMs('--lec-dur-base', 999)).toBe(220)
+    expect(readRawMotionMs('dur-slow', 999)).toBe(300)
+    expect(readRawMotionMs('--lec-dur-missing', 145)).toBe(145)
   })
 
-  it('triggerThemeSwitchTransition is gated by hydration + reduced motion and resets timer on rapid toggles', () => {
+  it('triggerThemeSwitchTransition is gated by hydration + reduced motion, keeps >= 190ms cross-skin margin, and resets timer on rapid toggles', () => {
     vi.useFakeTimers()
-    document.documentElement.style.setProperty('--lec-dur-fast', '120ms')
+    document.documentElement.style.setProperty('--lec-dur-fast', '105ms')
 
     // Before hydration: no-op
     triggerThemeSwitchTransition()
     expect(document.documentElement.classList.contains(THEME_SWITCH_CLASS)).toBe(false)
 
-    // After hydration: adds class and removes after dur + 40ms
+    // After hydration: adds class and keeps >= 190ms margin even when datasheet --lec-dur-fast is 105ms
     document.documentElement.setAttribute('data-hydrated', '1')
     triggerThemeSwitchTransition()
     expect(document.documentElement.classList.contains(THEME_SWITCH_CLASS)).toBe(true)
 
     vi.advanceTimersByTime(100)
-    // Rapid second toggle extends timer
+    // Rapid second toggle extends timer by full Math.max(105, 150) + 40 = 190ms
     triggerThemeSwitchTransition()
-    vi.advanceTimersByTime(100)
+    vi.advanceTimersByTime(185)
     expect(document.documentElement.classList.contains(THEME_SWITCH_CLASS)).toBe(true)
 
-    vi.advanceTimersByTime(70)
+    vi.advanceTimersByTime(5)
     expect(document.documentElement.classList.contains(THEME_SWITCH_CLASS)).toBe(false)
 
     // Reduced motion: no-op

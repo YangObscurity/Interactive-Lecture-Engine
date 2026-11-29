@@ -565,7 +565,6 @@ function onByokStatusEvent(): void {
 
 watch(isDark, (dark) => {
   if (!isOpen.value) {
-    triggerThemeSwitchTransition()
     syncCommittedToRoot()
   }
   // S6Y F6 (audit-spec #22): keep VitePress' appearance switch in step (aria-checked) after the patch of this change

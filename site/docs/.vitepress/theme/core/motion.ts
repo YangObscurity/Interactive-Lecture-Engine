@@ -34,17 +34,16 @@ export function prefersReducedMotion(win?: Window | null): boolean {
 }
 
 /**
- * Reads a `--lec-dur-*` custom property in milliseconds. Returns `0` immediately when
- * reduced motion is active, or `fallbackMs` if unavailable / unparseable.
+ * Reads a `--lec-dur-*` custom property in milliseconds without checking reduced-motion state.
+ * Returns `fallbackMs` if unavailable or unparseable.
  */
-export function readMotionMs(
+export function readRawMotionMs(
   token: string,
   fallbackMs: number,
   root?: HTMLElement | null,
 ): number {
-  const win = root?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null)
-  if (prefersReducedMotion(win)) return 0
   const el = root ?? (typeof document !== 'undefined' ? document.documentElement : null)
+  const win = el?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null)
   if (!el || !win || typeof win.getComputedStyle !== 'function') return fallbackMs
   const prop = token.startsWith('--') ? token : `--lec-${token}`
   const raw = win.getComputedStyle(el).getPropertyValue(prop).trim()
@@ -55,6 +54,20 @@ export function readMotionMs(
   if (!Number.isFinite(num) || num < 0) return fallbackMs
   const unit = (match[2] ?? 'ms').toLowerCase()
   return unit === 's' ? Math.round(num * 1000) : Math.round(num)
+}
+
+/**
+ * Reads a `--lec-dur-*` custom property in milliseconds. Returns `0` immediately when
+ * reduced motion is active, or `fallbackMs` if unavailable / unparseable.
+ */
+export function readMotionMs(
+  token: string,
+  fallbackMs: number,
+  root?: HTMLElement | null,
+): number {
+  const win = root?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null)
+  if (prefersReducedMotion(win)) return 0
+  return readRawMotionMs(token, fallbackMs, root)
 }
 
 /**
@@ -79,7 +92,7 @@ export function triggerThemeSwitchTransition(root?: HTMLElement | null): void {
   themeSwitchTimer = setTimeout(() => {
     themeSwitchTimer = null
     el.classList.remove(THEME_SWITCH_CLASS)
-  }, durMs + 40)
+  }, Math.max(durMs, 150) + 40)
 }
 
 /** Test helper to reset module-level timers and SPA visit counter between unit tests. */

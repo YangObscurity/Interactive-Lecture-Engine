@@ -282,7 +282,7 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
     expect(pageErrors).toEqual([])
   })
 
-  test('L5 regression: rapid Ctrl+K -> Esc -> Ctrl+K keeps focus inside search input', async ({
+  test('L5/M1/M2 regression: rapid Ctrl+K -> Esc -> Ctrl+K keeps input focus, marks leaving backdrop inert, and restores trigger focus on final Esc', async ({
     page,
     pageErrors,
   }) => {
@@ -297,6 +297,8 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
     })
     await gotoAndSettle(page, '/mea/L03')
 
+    const trigger = page.locator('.lec-search-btn')
+    await trigger.focus()
     await page.keyboard.press('ControlOrMeta+k')
     await expect(page.locator('#lec-search-input')).toBeFocused()
 
@@ -309,8 +311,15 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
     await page.waitForTimeout(180)
     await expect(page.locator('#lec-search-input')).toBeFocused()
 
+    // Final Escape must set inert on the leaving backdrop and restore focus to .lec-search-btn (never a detached node)
     await page.keyboard.press('Escape')
+    const leavingInert = await page.evaluate(() => {
+      const bd = document.querySelector('.lec-search-backdrop')
+      return bd ? bd.hasAttribute('inert') : true
+    })
+    expect(leavingInert).toBe(true)
     await expect(page.locator('[data-slot="SearchPanel"]')).toHaveCount(0)
+    await expect(trigger).toBeFocused()
     expect(pageErrors).toEqual([])
   })
 })

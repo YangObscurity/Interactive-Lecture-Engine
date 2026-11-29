@@ -847,6 +847,7 @@ export function openUnifiedViewer(
       /* ignore */
     }
     prevEl?.remove()
+    document.documentElement.classList.remove('chart-modal-open')
   }
   const seq = ++openSeq
 

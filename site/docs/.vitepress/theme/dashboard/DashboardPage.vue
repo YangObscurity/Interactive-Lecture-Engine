@@ -199,11 +199,15 @@ async function go(page: DashboardPageId, tab?: string, fromHistory = false): Pro
   if (tab) dashboardState.tabs[page] = tab
   writeHash(changed && !fromHistory)
   await nextTick()
-  focusPageHeading()
+  if (!changed) focusPageHeading()
   window.scrollTo({ top: 0 })
 }
 
 function onPageEnter(): void {
+  if (typeof document === 'undefined') return
+  const main = document.querySelector('.db-main')
+  const active = document.activeElement
+  if (main && active && active !== document.body && main.contains(active)) return
   focusPageHeading()
 }
 
@@ -617,7 +621,7 @@ const pageProps = computed<Record<string, unknown>>(() => {
             {{ t('dsh.rebuild.dismiss') }}
           </button>
         </div>
-        <Transition name="lec-fade" mode="out-in" @after-enter="onPageEnter">
+        <Transition name="lec-fade" mode="out-in" @enter="onPageEnter">
           <component
             :is="PAGES[dashboardState.page]"
             :key="dashboardState.page"

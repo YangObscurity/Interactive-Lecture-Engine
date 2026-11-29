@@ -38,7 +38,7 @@ import {
 import type { Box, Insets, Size, Transform } from './geometry'
 import { MOVING_CLASS } from './labels'
 import type { LabelView } from './labels'
-import { prefersReducedMotion, readMotionMs } from '../core/motion'
+import { prefersReducedMotion, readMotionMs, readRawMotionMs } from '../core/motion'
 
 export interface MapViewportOptions {
   stage: HTMLElement
@@ -225,18 +225,7 @@ export class MapViewport {
   private motionMs(token: string, fallbackMs: number): number {
     const root = this.stage.ownerDocument.documentElement
     if (this.opts.reducedMotion) {
-      if (this.opts.reducedMotion()) return 0
-      const win = this.stage.ownerDocument.defaultView
-      if (!root || !win || typeof win.getComputedStyle !== 'function') return fallbackMs
-      const prop = token.startsWith('--') ? token : `--lec-${token}`
-      const raw = win.getComputedStyle(root).getPropertyValue(prop).trim()
-      if (!raw) return fallbackMs
-      const match = /^([0-9]*\.?[0-9]+)\s*(ms|s)?$/i.exec(raw)
-      if (!match) return fallbackMs
-      const num = Number(match[1])
-      if (!Number.isFinite(num) || num < 0) return fallbackMs
-      const unit = (match[2] ?? 'ms').toLowerCase()
-      return unit === 's' ? Math.round(num * 1000) : Math.round(num)
+      return this.opts.reducedMotion() ? 0 : readRawMotionMs(token, fallbackMs, root)
     }
     return readMotionMs(token, fallbackMs, root)
   }
