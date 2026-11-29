@@ -160,6 +160,7 @@ function loadIndex(forceRetry = false): void {
 }
 
 function closeSearch(): void {
+  if (!isOpen.value) return
   isOpen.value = false
   const target = (restoreFocusEl?.isConnected ? restoreFocusEl : null) ?? triggerRef.value
   restoreFocusEl = null

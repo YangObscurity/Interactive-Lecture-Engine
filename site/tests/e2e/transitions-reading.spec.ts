@@ -266,7 +266,7 @@ test.describe('WP-M3 reading, sidebar & dashboard transitions', () => {
 
     await navBtn.click()
     await expect(page.locator('.db-main')).toHaveAttribute('data-dashboard-pane', 'access')
-    await expect(page.locator('.db-main h2')).toBeVisible()
+    await expect(page.locator('.db-main [data-page="access"] h2')).toBeVisible()
     expect(pageErrors).toEqual([])
   })
 })

@@ -16,6 +16,7 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
       pageErrors,
     }) => {
       await useTheme(page, theme, 'light')
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
       await gotoAndSettle(page, '/pln/L02')
 
       const trigger = page.locator('.cm-trigger')
@@ -39,6 +40,7 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
       pageErrors,
     }) => {
       await useTheme(page, theme, 'light')
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
       await gotoAndSettle(page, '/mea/L03')
 
       const trigger = page.locator('.lec-search-btn')
@@ -130,6 +132,7 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
     pageErrors,
   }) => {
     await useTheme(page, 'reader', 'light')
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
     await page.route('**/concepts-hover.json', (route) =>
       route.fulfill({
         status: 200,
@@ -187,6 +190,7 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
     pageErrors,
   }) => {
     await useTheme(page, 'reader', 'light')
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
     await gotoAndSettle(page, '/mea/L05')
 
     const thumbMedia = page.locator('figure.lec-fig .lec-fig-media').first()
@@ -196,6 +200,17 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
     const viewer = page.locator('.pswp.chart-modal')
     await expect(viewer).toBeVisible()
     await expect(page.locator('html')).toHaveClass(/chart-modal-open/)
+
+    // Immediate Escape during opening fade must still close cleanly once opening settles
+    await page.keyboard.press('Escape')
+    await expect(viewer).toHaveCount(0)
+    await expect(page.locator('html')).not.toHaveClass(/chart-modal-open/)
+
+    // Re-open, let opening fade settle, then close cleanly with scroll lock released on destroy
+    await thumbMedia.click()
+    await expect(viewer).toBeVisible()
+    await expect(page.locator('html')).toHaveClass(/chart-modal-open/)
+    await page.waitForTimeout(350)
 
     await page.keyboard.press('Escape')
     await expect(viewer).toHaveCount(0)
@@ -228,6 +243,7 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
     const viewer = page.locator('.pswp.chart-modal')
     await expect(viewer).toBeVisible()
     await expect(page.locator('html')).toHaveClass(/chart-modal-open/)
+    await page.waitForTimeout(350)
 
     // Trigger Escape (starts async fade hide) and immediately reopen before fade completes
     await page.keyboard.press('Escape')

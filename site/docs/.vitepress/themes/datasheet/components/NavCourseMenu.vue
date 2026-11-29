@@ -222,7 +222,11 @@ watch(
             </button>
           </div>
 
-          <Transition name="lec-fade">
+          <Transition
+            name="lec-fade"
+            @before-enter="onOverlayBeforeEnter"
+            @before-leave="onOverlayBeforeLeave"
+          >
             <div v-if="expandedGroupIds.includes(g.id)" class="cm-mob-body">
               <div class="cm-mob-group-entry">
                 <a :href="g.href" class="cm-mob-group-link" @click="onOpenGroup(g, $event)">

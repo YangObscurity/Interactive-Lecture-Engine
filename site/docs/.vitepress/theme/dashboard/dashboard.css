@@ -58,6 +58,7 @@
 .lec-dashboard .db-navsel select { width: 100%; font: inherit; font-family: var(--lec-font-body); font-size: 16px; line-height: 1.45; padding: 7px 10px; border: var(--db-line); border-radius: var(--db-r); background: var(--lec-surface); color: var(--lec-text); min-height: 38px; }
 .lec-dashboard .db-main { min-width: 0; display: grid; gap: var(--db-gap); }
 .lec-dashboard .db-page { display: grid; gap: var(--db-gap); min-width: 0; }
+.lec-dashboard .db-main > .db-page.is-pane-enter { animation: lec-tab-in var(--lec-dur-fast) var(--lec-ease-out); }
 .lec-dashboard .db-loading, .lec-dashboard .db-gate { max-width: 640px; }
 .lec-dashboard .db-gate h2 { font-size: 18px; margin-bottom: 8px; }
 .lec-dashboard .db-gate p { margin-bottom: 12px; }

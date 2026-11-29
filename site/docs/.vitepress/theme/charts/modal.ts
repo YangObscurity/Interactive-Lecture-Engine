@@ -71,6 +71,7 @@ interface ActiveViewer {
   listeners: AbortController
   mountedChart: MountedCanvasState | null
   barEl: HTMLElement | null
+  closeRequested: boolean
 }
 
 let active: ActiveViewer | null = null
@@ -666,11 +667,17 @@ function mountVectorFigureIntoSlide(viewer: ActiveViewer, slideIndex: number, co
 
 export function closeModal(): void {
   openSeq++
-  if (typeof document !== 'undefined') {
-    document.documentElement.classList.remove('chart-modal-open')
-  }
   const cur = active
-  if (!cur) return
+  if (!cur) {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.remove('chart-modal-open')
+    }
+    return
+  }
+  cur.closeRequested = true
+  if (cur.pswp.opener && !cur.pswp.opener.isOpen) {
+    return
+  }
   try {
     cur.pswp.close()
   } catch {
@@ -839,8 +846,10 @@ export function openUnifiedViewer(
     const prev = active
     const prevEl = prev.pswp.element
     active = null
+    prev.opener = null
     prev.listeners.abort()
     unmountActiveChart(prev)
+    ;(prev.pswp as unknown as { isDestroying?: boolean }).isDestroying = true
     try {
       prev.pswp.destroy()
     } catch {
@@ -954,6 +963,7 @@ function startViewer(
     listeners,
     mountedChart: null,
     barEl: null,
+    closeRequested: false,
   }
   active = viewer
 
@@ -1197,15 +1207,32 @@ function startViewer(
     }
   })
 
-  pswp.on('close', () => {
-    if (active === viewer || active === null) {
-      document.documentElement.classList.remove('chart-modal-open')
+  pswp.on('openingAnimationEnd', () => {
+    if (viewer.closeRequested && active === viewer) {
+      try {
+        pswp.close()
+      } catch {
+        cleanupViewer(viewer)
+      }
     }
   })
 
   pswp.on('destroy', () => {
     cleanupViewer(viewer)
   })
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener(
+      'keydown',
+      (ke) => {
+        if (ke.key === 'Escape' && active === viewer && pswp.opener && !pswp.opener.isOpen) {
+          ke.preventDefault()
+          closeModal()
+        }
+      },
+      { signal: listeners.signal },
+    )
+  }
 
   if (typeof window !== 'undefined') {
     const closeOnNavigation = () => closeModal()

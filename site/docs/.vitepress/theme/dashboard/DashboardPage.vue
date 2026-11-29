@@ -177,6 +177,8 @@ async function confirmLeave(from: DashboardPageId): Promise<boolean> {
   return false
 }
 
+const hasSwitchedPane = ref(false)
+
 function focusPageHeading(): void {
   const h = document.querySelector<HTMLElement>('.db-main h2')
   if (!h) return
@@ -195,11 +197,13 @@ async function go(page: DashboardPageId, tab?: string, fromHistory = false): Pro
     return
   }
   const changed = page !== dashboardState.page
+  if (changed) hasSwitchedPane.value = true
   dashboardState.page = page
   if (tab) dashboardState.tabs[page] = tab
   writeHash(changed && !fromHistory)
   await nextTick()
-  if (!changed) focusPageHeading()
+  if (changed) onPageEnter()
+  else focusPageHeading()
   window.scrollTo({ top: 0 })
 }
 
@@ -621,18 +625,17 @@ const pageProps = computed<Record<string, unknown>>(() => {
             {{ t('dsh.rebuild.dismiss') }}
           </button>
         </div>
-        <Transition name="lec-fade" mode="out-in" @enter="onPageEnter">
-          <component
-            :is="PAGES[dashboardState.page]"
-            :key="dashboardState.page"
-            v-bind="pageProps"
-            @go="go"
-            @tab="setTab"
-            @retry="loadAdmin()"
-            @status="(s: DevDashboardStatus) => (devStatus = s)"
-            @logged-out="handleLoggedOut()"
-          />
-        </Transition>
+        <component
+          :is="PAGES[dashboardState.page]"
+          :key="dashboardState.page"
+          :class="{ 'is-pane-enter': hasSwitchedPane }"
+          v-bind="pageProps"
+          @go="go"
+          @tab="setTab"
+          @retry="loadAdmin()"
+          @status="(s: DevDashboardStatus) => (devStatus = s)"
+          @logged-out="handleLoggedOut()"
+        />
       </main>
     </div>
 
