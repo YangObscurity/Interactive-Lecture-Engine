@@ -85,6 +85,18 @@ export const ENGINE_TOKENS = [
   'line-heavy',
   'ai-width',
   'ai-base-width',
+  'dur-instant',
+  'dur-fast',
+  'dur-base',
+  'dur-slow',
+  'dur-deliberate',
+  'ease-out',
+  'ease-in-out',
+  'ease-spring',
+  'ease-snap',
+  'dist-sm',
+  'dist-md',
+  'dist-lg',
 ] as const
 
 export type RequiredModeToken = (typeof REQUIRED_MODE_TOKENS)[number]
@@ -136,6 +148,18 @@ export const ENGINE_VALUES: Readonly<Record<Exclude<EngineToken, 'ai-width' | 'a
   'line-hair': '1px',
   'line-mid': '1.5px',
   'line-heavy': '2px',
+  'dur-instant': '80ms',
+  'dur-fast': '150ms',
+  'dur-base': '220ms',
+  'dur-slow': '300ms',
+  'dur-deliberate': '380ms',
+  'ease-out': 'cubic-bezier(0.22, 1, 0.36, 1)',
+  'ease-in-out': 'cubic-bezier(0.4, 0, 0.2, 1)',
+  'ease-spring': 'cubic-bezier(0.34, 1.32, 0.64, 1)',
+  'ease-snap': 'cubic-bezier(0.2, 0, 0, 1)',
+  'dist-sm': '4px',
+  'dist-md': '8px',
+  'dist-lg': '16px',
 }
 
 /** Contrast floors against `--lec-bg` (spec board §00): text ≥ 4.5, graphical marks ≥ 3. */

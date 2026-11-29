@@ -29,6 +29,7 @@ export interface ReaderPrefs {
   tint?: string
   fontSize?: ProseSize
   bodyFont?: BodyFont
+  reducedMotion?: boolean
 }
 
 /** Build-time facts the client needs (emitted by the theme plugin as `virtual:lecture-theme`). */
@@ -55,6 +56,7 @@ export function sanitizePrefs(raw: unknown): ReaderPrefs {
     out.fontSize = raw.fontSize as ProseSize
   }
   if (raw.bodyFont === 'serif' || raw.bodyFont === 'sans') out.bodyFont = raw.bodyFont
+  if (raw.reducedMotion === true) out.reducedMotion = true
   return out
 }
 
@@ -63,6 +65,7 @@ export interface PrefAttrs {
   'data-lec-tint': string | null
   'data-lec-size': string | null
   'data-lec-font': string | null
+  'data-lec-motion': string | null
 }
 
 /** Pure: which attributes the prefs produce under a runtime (whitelists applied). */
@@ -72,7 +75,13 @@ export function prefAttrs(prefs: ReaderPrefs, rt: ThemeRuntime): PrefAttrs {
   const defaultTint = rt.defaultTint && theme?.tints.includes(rt.defaultTint) ? rt.defaultTint : null
   const tint = (prefs.tint && theme?.tints.includes(prefs.tint) ? prefs.tint : null) ?? (prefs.tint === undefined ? defaultTint : null)
   const size = prefs.fontSize && prefs.fontSize !== DEFAULT_PROSE_SIZE ? String(prefs.fontSize) : null
-  return { 'data-lec-theme': id, 'data-lec-tint': tint, 'data-lec-size': size, 'data-lec-font': prefs.bodyFont ?? null }
+  return {
+    'data-lec-theme': id,
+    'data-lec-tint': tint,
+    'data-lec-size': size,
+    'data-lec-font': prefs.bodyFont ?? null,
+    'data-lec-motion': prefs.reducedMotion === true ? 'reduced' : null,
+  }
 }
 
 function storage(): Storage | null {
@@ -167,7 +176,8 @@ export function headScript(rt: ThemeRuntime): string {
     `try{if(tn)d.setAttribute('data-lec-tint',tn);` +
     `if(${JSON.stringify(rt.defaultBase === 'dark')}&&(!s||!s.getItem('vitepress-theme-appearance')))d.classList.add('dark');` +
     `if(S.indexOf(p.fontSize)>=0)d.setAttribute('data-lec-size',String(p.fontSize));` +
-    `if(p.bodyFont==='serif'||p.bodyFont==='sans')d.setAttribute('data-lec-font',p.bodyFont)}catch(e){}` +
+    `if(p.bodyFont==='serif'||p.bodyFont==='sans')d.setAttribute('data-lec-font',p.bodyFont);` +
+    `if(p.reducedMotion===true)d.setAttribute('data-lec-motion','reduced')}catch(e){}` +
     `try{if(s&&s.getItem(${JSON.stringify(STORAGE_KEYS.groupDesc)})==='0')d.setAttribute('data-lec-desc','closed');` +
     `else if(s)d.setAttribute('data-lec-desc','open')}catch(e){}` +
     `try{if(s){var lr=s.getItem(${JSON.stringify(STORAGE_KEYS.readerThemeLayer)});if(lr){var lo=JSON.parse(lr);` +
