@@ -1,10 +1,67 @@
 /**
- * styles/print.css — unified print rules for Cmd/Ctrl+P, continuous PDF export and A4 PDF export (FE-032).
+ * styles/print.css — unified print rules for Cmd/Ctrl+P, continuous PDF export and A4 multi-page binding export (FE-032).
  *
  * Zero raw colour literals: uses semantic `--lec-*` tokens and CSS colour keywords (`white`, `black`, `transparent`,
- * `inherit`) so theme-contract gate stays clean. Dynamic `@page { size }` rules are injected per export job by
- * `LectureExportButton.vue`, which marks `html[data-lec-print="continuous" | "a4"]`.
+ * `inherit`, `color-mix`) so theme-contract gate stays clean. Dynamic `@page` running headers are injected per export
+ * job by `LectureExportButton.vue` / `lectureExportPlugin.mjs`, which mark `html[data-lec-print="continuous" | "a4"]`.
  */
+
+/* Default bookbinding A4 geometry (mirrored inner spine 20mm / outer 14mm; overridden for continuous scroll). */
+@page {
+  size: A4 portrait;
+  margin: 18mm 14mm 18mm 20mm;
+
+  @top-left {
+    content: '';
+  }
+
+  @top-center {
+    content: '';
+  }
+
+  @top-right {
+    content: '';
+  }
+
+  @bottom-left {
+    content: '';
+  }
+
+  @bottom-right {
+    content: '';
+  }
+
+  @bottom-center {
+    content: counter(page) ' / ' counter(pages);
+    font-size: 9pt;
+    color: color-mix(in srgb, black 55%, white);
+  }
+}
+
+@page :right {
+  margin-left: 20mm;
+  margin-right: 14mm;
+}
+
+@page :left {
+  margin-left: 14mm;
+  margin-right: 20mm;
+}
+
+@page :first {
+  @top-left {
+    content: none;
+  }
+
+  @top-center {
+    content: none;
+  }
+
+  @top-right {
+    content: none;
+  }
+}
+
 @media print {
   html,
   body {
@@ -15,7 +72,7 @@
     overflow: visible !important;
     margin: 0 !important;
     padding: 0 !important;
-    background: var(--lec-bg, white) !important;
+    background: white !important;
     color: var(--lec-text, black) !important;
     color-scheme: light !important;
     -webkit-print-color-adjust: exact !important;
@@ -32,6 +89,8 @@
   .lecture-export-toast,
   .lecture-export-hud-overlay,
   .ai-sidebar-shell,
+  .ai-trigger-tab,
+  .ai-backdrop,
   .selection-toolbar-root,
   .lecture-progress-card,
   .VPDocFooter,
@@ -44,23 +103,41 @@
   .lec-xref-peek,
   .lec-xref-backbtn,
   .lec-fig-backlink,
+  .lec-search-backdrop,
+  .lec-tcard,
+  .rs-backdrop,
+  [data-lec-settings-panel],
   .pswp.chart-modal {
     display: none !important;
     visibility: hidden !important;
   }
 
-  .VPContent,
-  .VPDoc {
+  /* Beat `html.reading-mode` (75vw / 64px top padding) and `html.has-ai-split` (432px right padding) specificity. */
+  html .VPContent,
+  html.reading-mode .VPContent,
+  html.has-ai-split .VPContent,
+  html .VPDoc,
+  html.reading-mode .VPDoc,
+  html.has-ai-split .VPDoc,
+  html.has-ai-split:not(.reading-mode) .VPDoc {
     max-width: 100% !important;
     width: 100% !important;
     margin: 0 auto !important;
     padding: 0 !important;
     box-sizing: border-box !important;
+    display: block !important;
   }
 
-  .VPDoc .container,
-  .VPDoc .content,
-  .VPDoc .content-container {
+  html .VPDoc .container,
+  html.reading-mode .VPDoc .container,
+  html.has-ai-split .VPDoc .container,
+  html .VPDoc .content,
+  html.reading-mode .VPDoc .content,
+  html.has-ai-split .VPDoc .content,
+  html .VPDoc .content-container,
+  html.reading-mode .VPDoc .content-container,
+  html.has-ai-split .VPDoc .content-container,
+  html.has-ai-split.reading-mode .VPDoc .content-container {
     max-width: 100% !important;
     width: 100% !important;
     margin: 0 auto !important;
@@ -68,7 +145,51 @@
     display: block !important;
   }
 
-  html[data-lec-print='continuous'] .VPContent,
+  /* Standardize A4 multi-page publication typography regardless of reading-mode or reader font-size zoom. */
+  html:not([data-lec-print='continuous']) .vp-doc,
+  html.reading-mode:not([data-lec-print='continuous']) .vp-doc {
+    font-size: 10.5pt !important;
+    line-height: 1.72 !important;
+  }
+
+  html:not([data-lec-print='continuous']) .vp-doc :is(p, li, blockquote),
+  html.reading-mode:not([data-lec-print='continuous']) .vp-doc :is(p, li, blockquote) {
+    font-size: 10.5pt !important;
+    line-height: 1.72 !important;
+    orphans: 3;
+    widows: 3;
+  }
+
+  html:not([data-lec-print='continuous']) .vp-doc h1,
+  html:not([data-lec-print='continuous']) .lec-tb .lec-tb-h1 {
+    font-size: 20pt !important;
+    line-height: 1.25 !important;
+  }
+
+  html:not([data-lec-print='continuous']) .vp-doc h2 {
+    font-size: 14.5pt !important;
+    line-height: 1.3 !important;
+    margin: 16pt 0 6pt !important;
+  }
+
+  html:not([data-lec-print='continuous']) .vp-doc h3 {
+    font-size: 12pt !important;
+    line-height: 1.35 !important;
+    margin: 12pt 0 5pt !important;
+  }
+
+  html:not([data-lec-print='continuous']) .vp-doc h4 {
+    font-size: 10.5pt !important;
+    line-height: 1.4 !important;
+    margin: 10pt 0 4pt !important;
+  }
+
+  .lec-tb {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    margin-bottom: 14pt !important;
+  }
+
   html[data-lec-print='continuous'] .VPDoc {
     padding: 32px 48px !important;
   }
@@ -82,34 +203,130 @@
     page-break-inside: auto !important;
   }
 
+  /* Multi-page prose tables: native table layout, repeating thead, clean row boundaries, balanced first column. */
+  .vp-doc table:not(.lec-tb-spec) {
+    display: table !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+    border-collapse: collapse !important;
+    table-layout: auto !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+    font-size: 9.5pt !important;
+    line-height: 1.55 !important;
+    margin: 10pt 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .vp-doc table:not(.lec-tb-spec) thead {
+    display: table-header-group !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
+  .vp-doc table:not(.lec-tb-spec) tfoot {
+    display: table-footer-group !important;
+  }
+
+  .vp-doc table:not(.lec-tb-spec) tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .vp-doc table:not(.lec-tb-spec) th,
+  .vp-doc table:not(.lec-tb-spec) td {
+    padding: 5px 8px !important;
+    line-height: 1.55 !important;
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
+  }
+
+  .vp-doc table:not(.lec-tb-spec) th:first-child,
+  .vp-doc table:not(.lec-tb-spec) td:first-child {
+    min-width: 5.2em;
+  }
+
+  .vp-doc table:not(.lec-tb-spec) code {
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+    font-size: 8.5pt !important;
+  }
+
+  /* Inline citations and inline code keep closed border caps when wrapping across lines. */
+  .vp-doc .cite,
+  .vp-doc :not(pre, .chart-body *) > code {
+    -webkit-box-decoration-break: clone !important;
+    box-decoration-break: clone !important;
+    overflow-wrap: anywhere;
+  }
+
+  .vp-doc .cite {
+    font-size: 8.5pt !important;
+    line-height: 1.45 !important;
+    padding: 0 4px !important;
+  }
+
   .wave-compare-grid,
   .wave-channel-card,
   .scope-viewer,
-  table,
   tr,
-  details.details,
-  details.custom-block {
+  .vp-doc .custom-block:not(details) {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
+  /* Undo display: flow-root from base.css and clone borders/padding cleanly across page breaks. */
+  .vp-doc div[class*='language-'],
+  div[class*='language-'],
+  .vp-doc pre,
+  .vp-doc .math-block,
+  .vp-doc .custom-block,
+  details.details,
+  details.custom-block {
+    display: block !important;
+    -webkit-box-decoration-break: clone !important;
+    box-decoration-break: clone !important;
+  }
+
   details.details,
   details.custom-block {
     border: 1px solid var(--lec-border) !important;
     background: var(--lec-surface) !important;
-    margin: 16px 0 !important;
-    padding: 12px 16px !important;
+    margin: 12pt 0 !important;
+    padding: 10px 14px !important;
     border-radius: 6px !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   details.details summary,
   details.custom-block summary {
     font-weight: 600 !important;
     color: var(--lec-text) !important;
-    margin-bottom: 8px !important;
+    margin-bottom: 6px !important;
     cursor: default !important;
+  }
+
+  .vp-doc .lec-quiz-host {
+    margin: 12pt 0 0 !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
+  .vp-doc .lec-quiz-host + details.details {
+    margin-top: 0 !important;
+    border-top: 0 !important;
+    border-top-left-radius: 0 !important;
+    border-top-right-radius: 0 !important;
   }
 
   figure.chart,
@@ -121,7 +338,7 @@
     clear: both !important;
     width: 100% !important;
     max-width: 100% !important;
-    margin: 18px auto !important;
+    margin: 14pt auto !important;
     background: var(--lec-surface) !important;
     border: 1px solid var(--lec-border) !important;
     -webkit-print-color-adjust: exact !important;
@@ -208,8 +425,8 @@
     background-color: var(--lec-surface) !important;
     border: 1px solid var(--lec-border) !important;
     border-radius: 6px !important;
-    margin: 16px 0 !important;
-    padding: 12px 16px !important;
+    margin: 12pt 0 !important;
+    padding: 10px 14px !important;
     page-break-inside: auto !important;
     break-inside: auto !important;
     position: relative !important;
@@ -241,7 +458,12 @@
   h3,
   h4,
   h5,
-  h6 {
+  h6,
+  .vp-doc .code-head,
+  .code-head,
+  .vp-doc .custom-block-title,
+  details.details > summary,
+  details.custom-block > summary {
     break-after: avoid !important;
     page-break-after: avoid !important;
   }

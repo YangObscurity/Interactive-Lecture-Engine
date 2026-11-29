@@ -85,6 +85,17 @@ function handleKeydown(e: KeyboardEvent) {
   }
 }
 
+/** 构造 A4 多页装订页眉文案（单行截断并转义 CSS 字符串控制字符） */
+function getRunningHeaderText(): string {
+  const raw =
+    String(frontmatter.value?.title || '').trim() ||
+    document.querySelector('.lec-tb-h1, .vp-doc h1')?.textContent?.trim() ||
+    LECTURE_EXPORT.fallbackTitle
+  const compact = raw.replace(/\s+/g, ' ').trim()
+  const clipped = compact.length > 46 ? `${compact.slice(0, 45)}…` : compact
+  return clipped.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
 /** 取讲义标题作为下载文件名的主干（清洗 Windows 保留字符） */
 function getLectureTitle(): string {
   const sanitize = (s: string) => s.replace(/[\\/:*?"<>|]/g, '_').trim()
@@ -229,13 +240,16 @@ async function runPrintFallback(opts: {
     return
   }
 
-  // 暗色模式保护：打印统一采用高可读性纯净白底出版模式，防止 Shiki 暗色浅文本与白底冲撞
-  const wasDark = document.documentElement.classList.contains('dark')
+  // 暗色模式与阅读/分屏布局保护：打印统一采用纯净白底全宽出版排版，防止 75vw / 20px 或侧栏推挤侵入 A4 页面
+  const root = document.documentElement
+  const wasDark = root.classList.contains('dark')
+  const wasReadingMode = root.classList.contains('reading-mode')
+  const wasAiSplit = root.classList.contains('has-ai-split')
   const hasMermaid = document.querySelector('figure.chart[data-type="mermaid"]') !== null
   const settledPromise = waitForChartsSettled(wasDark && hasMermaid)
-  if (wasDark) {
-    document.documentElement.classList.remove('dark')
-  }
+  if (wasDark) root.classList.remove('dark')
+  if (wasReadingMode) root.classList.remove('reading-mode')
+  if (wasAiSplit) root.classList.remove('has-ai-split')
 
   // 自动展开所有自测/详情折叠框，保证导出/打印中全部解析与答案可见
   const autoOpenedDetails: HTMLDetailsElement[] = []
@@ -249,13 +263,7 @@ async function runPrintFallback(opts: {
 
   await settledPromise
 
-  if (typeof (window as any).__RESIZE_ALL_CHARTS__ === 'function') {
-    try { (window as any).__RESIZE_ALL_CHARTS__(opts.resizeWidth?.()) } catch {}
-  }
-  window.dispatchEvent(new Event('resize'))
-  await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
-
-  document.documentElement.dataset.lecPrint = opts.mode
+  root.dataset.lecPrint = opts.mode
   let styleEl = document.getElementById(opts.styleId) as HTMLStyleElement | null
   if (!styleEl) {
     styleEl = document.createElement('style')
@@ -264,16 +272,23 @@ async function runPrintFallback(opts: {
   }
   styleEl.textContent = opts.pageRule(docEl)
 
+  if (typeof (window as any).__RESIZE_ALL_CHARTS__ === 'function') {
+    try { (window as any).__RESIZE_ALL_CHARTS__(opts.resizeWidth?.()) } catch {}
+  }
+  window.dispatchEvent(new Event('resize'))
+  await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+  styleEl.textContent = opts.pageRule(docEl)
+
   showToast(opts.toastText, 'info')
 
   let cleanedUp = false
   const cleanup = () => {
     if (cleanedUp) return
     cleanedUp = true
-    delete document.documentElement.dataset.lecPrint
-    if (wasDark) {
-      document.documentElement.classList.add('dark')
-    }
+    delete root.dataset.lecPrint
+    if (wasDark) root.classList.add('dark')
+    if (wasReadingMode) root.classList.add('reading-mode')
+    if (wasAiSplit) root.classList.add('has-ai-split')
     autoOpenedDetails.forEach((d) => {
       d.removeAttribute('open')
       delete d.dataset.printAutoOpened
@@ -307,7 +322,19 @@ async function exportContinuousPdfFallback() {
     pageRule: (docEl) => {
       const h = Math.ceil(Math.max(docEl.scrollHeight, docEl.offsetHeight)) + 80
       return `
-        @page { size: ${w}px ${h}px !important; margin: 0 !important; }
+        @page {
+          size: ${w}px ${h}px !important;
+          margin: 0 !important;
+          @top-left { content: none !important; }
+          @top-center { content: none !important; }
+          @top-right { content: none !important; }
+          @bottom-left { content: none !important; }
+          @bottom-center { content: none !important; }
+          @bottom-right { content: none !important; }
+        }
+        @page :left { margin: 0 !important; @top-left { content: none !important; } }
+        @page :right { margin: 0 !important; @top-right { content: none !important; } }
+        @page :first { margin: 0 !important; }
         @media print {
           html[data-lec-print="continuous"],
           html[data-lec-print="continuous"] body,
@@ -321,23 +348,54 @@ async function exportContinuousPdfFallback() {
   })
 }
 
-/** 降级实现：端侧出版级 A4 多页 PDF 打印 */
+/** 降级实现：端侧出版级 A4 多页装订 PDF 打印 */
 async function exportA4PdfFallback() {
   await runPrintFallback({
     mode: 'a4',
     styleId: '__lecture_a4_print_style__',
     toastText: t('export.print.a4'),
     resizeWidth: () => 660,
-    pageRule: () => `
-      @page {
-        size: A4 portrait;
-        margin: 16mm 14mm 16mm 14mm;
-        @bottom-center {
-          content: counter(page);
-          font-size: 9pt;
-          color: var(--lec-text-muted);
+    pageRule: () => {
+      const header = getRunningHeaderText()
+      return `
+        @page {
+          size: A4 portrait;
+          margin: 18mm 14mm 18mm 20mm;
+          @top-left { content: ""; }
+          @top-center { content: ""; }
+          @top-right { content: ""; }
+          @bottom-left { content: ""; }
+          @bottom-right { content: ""; }
+          @bottom-center {
+            content: counter(page) " / " counter(pages);
+            font-size: 9pt;
+            color: color-mix(in srgb, black 55%, white);
+          }
         }
-      }`,
+        @page :left {
+          margin-left: 14mm;
+          margin-right: 20mm;
+          @top-left {
+            content: "${header}";
+            font-size: 8.5pt;
+            color: color-mix(in srgb, black 48%, white);
+          }
+        }
+        @page :right {
+          margin-left: 20mm;
+          margin-right: 14mm;
+          @top-right {
+            content: "${header}";
+            font-size: 8.5pt;
+            color: color-mix(in srgb, black 48%, white);
+          }
+        }
+        @page :first {
+          @top-left { content: none; }
+          @top-center { content: none; }
+          @top-right { content: none; }
+        }`
+    },
   })
 }
 
