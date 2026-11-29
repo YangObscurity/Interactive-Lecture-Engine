@@ -130,7 +130,12 @@ function openSearch(): void {
     typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null
-  if (active && !active.closest('.lec-search-backdrop')) {
+  if (
+    active &&
+    active !== document.body &&
+    active !== document.documentElement &&
+    !active.closest('.lec-search-backdrop')
+  ) {
     restoreFocusEl = active
   } else if (prevPending?.isConnected) {
     restoreFocusEl = prevPending

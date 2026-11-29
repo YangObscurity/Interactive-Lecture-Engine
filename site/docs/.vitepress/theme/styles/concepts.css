@@ -51,6 +51,7 @@ html[data-lec-theme='datasheet'] .vp-doc a.lec-term {
   line-height: 1.6;
   opacity: 0;
   transform: translateY(var(--lec-dist-sm));
+  pointer-events: none;
   transition:
     opacity var(--lec-dur-fast) var(--lec-ease-out),
     transform var(--lec-dur-fast) var(--lec-ease-out);
@@ -59,6 +60,7 @@ html[data-lec-theme='datasheet'] .vp-doc a.lec-term {
 .lec-tcard[data-state='open'] {
   opacity: 1;
   transform: none;
+  pointer-events: auto;
 }
 
 .lec-tcard[data-state='closing'] {

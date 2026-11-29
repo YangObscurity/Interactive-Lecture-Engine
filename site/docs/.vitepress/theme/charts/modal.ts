@@ -1198,7 +1198,6 @@ function startViewer(
   })
 
   pswp.on('close', () => {
-    unmountActiveChart(viewer)
     if (active === viewer || active === null) {
       document.documentElement.classList.remove('chart-modal-open')
     }

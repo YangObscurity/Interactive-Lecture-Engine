@@ -351,12 +351,12 @@ export const conceptsFeature: PageFeature = {
       }
     }
 
-    const cancelHide = () => {
+    const cancelHide = (reopenClosing = false) => {
       if (hideTimer) {
         window.clearTimeout(hideTimer)
         hideTimer = 0
       }
-      if (cardEl && cardEl.dataset.state === 'closing') {
+      if (reopenClosing && cardEl && cardEl.dataset.state === 'closing') {
         cancelClosing()
         cardEl.dataset.state = 'open'
       }
@@ -489,13 +489,16 @@ export const conceptsFeature: PageFeature = {
       (e) => {
         const target = e.target as HTMLElement | null
         if (inCard(target)) {
-          cancelHide()
+          cancelHide(true)
           return
         }
         const anchor = target?.closest?.('a.lec-term') as HTMLElement | null
         if (!anchor) return
-        cancelHide()
-        if (anchor === activeAnchor) return
+        if (anchor === activeAnchor) {
+          cancelHide(true)
+          return
+        }
+        cancelHide(false)
         showForAnchor(anchor)
       },
       { signal },
@@ -518,7 +521,7 @@ export const conceptsFeature: PageFeature = {
       (e) => {
         const anchor = (e.target as HTMLElement | null)?.closest?.('a.lec-term') as HTMLElement | null
         if (anchor) {
-          cancelHide()
+          cancelHide(anchor === activeAnchor)
           showForAnchor(anchor)
         }
       },

@@ -320,6 +320,16 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
     expect(leavingInert).toBe(true)
     await expect(page.locator('[data-slot="SearchPanel"]')).toHaveCount(0)
     await expect(trigger).toBeFocused()
+
+    // Cold Ctrl+K when document.body is active followed by Escape must also restore focus to .lec-search-btn
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    })
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(page.locator('#lec-search-input')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-slot="SearchPanel"]')).toHaveCount(0)
+    await expect(trigger).toBeFocused()
     expect(pageErrors).toEqual([])
   })
 })

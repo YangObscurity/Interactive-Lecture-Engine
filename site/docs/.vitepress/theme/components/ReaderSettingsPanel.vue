@@ -514,6 +514,14 @@ function restoreDefaults(): void {
   syncCommittedToRoot()
 }
 
+function onOverlayBeforeEnter(el: Element): void {
+  el.removeAttribute('inert')
+}
+
+function onOverlayBeforeLeave(el: Element): void {
+  el.setAttribute('inert', '')
+}
+
 function togglePanel(): void {
   if (!isOpen.value) {
     loadDraftFromCommitted()
@@ -616,7 +624,11 @@ onUnmounted(() => {
       <span class="rs-btn-text">{{ t('settings.btnLabel') }}</span>
     </button>
 
-    <Transition name="lec-pop">
+    <Transition
+      name="lec-pop"
+      @before-enter="onOverlayBeforeEnter"
+      @before-leave="onOverlayBeforeLeave"
+    >
       <div
         v-if="isOpen"
         ref="panelRef"

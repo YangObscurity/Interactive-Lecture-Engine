@@ -26,6 +26,14 @@ function setLectureRef(index: number, el: unknown): void {
   else lectureRefs.value.delete(index)
 }
 
+function onOverlayBeforeEnter(el: Element): void {
+  el.removeAttribute('inert')
+}
+
+function onOverlayBeforeLeave(el: Element): void {
+  el.setAttribute('inert', '')
+}
+
 function adjustPosition(): void {
   const panel = dialogRef.value
   if (!panel) return
@@ -103,7 +111,11 @@ watch(
         </svg>
       </button>
 
-      <Transition name="lec-cmenu">
+      <Transition
+        name="lec-cmenu"
+        @before-enter="onOverlayBeforeEnter"
+        @before-leave="onOverlayBeforeLeave"
+      >
         <div
           v-if="isOpen"
           ref="dialogRef"
