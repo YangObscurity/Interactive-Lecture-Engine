@@ -20,7 +20,7 @@ interface Rig {
   runFrames(max?: number): number
 }
 
-function makeRig(): Rig {
+function makeRig(opts: { reducedMotion?: () => boolean } = {}): Rig {
   document.body.innerHTML = '<section id="stage" tabindex="0"><svg id="svg"></svg></section>'
   const stage = document.getElementById('stage') as HTMLElement
   const svg = document.getElementById('svg') as unknown as SVGSVGElement
@@ -41,6 +41,7 @@ function makeRig(): Rig {
     stage,
     svg,
     content: () => CONTENT,
+    ...(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {}),
     now: () => clock.t,
     requestFrame: (cb) => frames.push(cb),
   })
@@ -199,5 +200,22 @@ describe('MapViewport motion transitions', () => {
     expect(styleSpy).not.toHaveBeenCalled()
     expect(r.places.length).toBeGreaterThan(0)
     expect(r.places.every((p) => p.ladder === false)).toBe(true)
+  })
+
+  it('honors injected reducedMotion: () => false even when html[data-lec-motion="reduced"] is set', () => {
+    document.documentElement.setAttribute(MOTION_ATTR, MOTION_REDUCED)
+    document.documentElement.style.setProperty('--lec-dur-deliberate', '160ms')
+    const r = (live = makeRig({ reducedMotion: () => false }))
+    r.vp.fit()
+    r.vp.setView({ k: 1.5, x: -400, y: -200 })
+    r.commits.length = 0
+
+    r.vp.fit({ animate: true })
+    expect(r.svg.classList.contains(MOVING_CLASS)).toBe(true)
+    expect(r.frames.length).toBeGreaterThan(0)
+    const frames = r.runFrames()
+    expect(frames).toBe(10)
+    expect(r.commits).toHaveLength(1)
+    expect(r.svg.classList.contains(MOVING_CLASS)).toBe(false)
   })
 })

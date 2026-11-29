@@ -177,6 +177,13 @@ async function confirmLeave(from: DashboardPageId): Promise<boolean> {
   return false
 }
 
+function focusPageHeading(): void {
+  const h = document.querySelector<HTMLElement>('.db-main h2')
+  if (!h) return
+  if (!h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1')
+  h.focus({ preventScroll: true })
+}
+
 async function go(page: DashboardPageId, tab?: string, fromHistory = false): Promise<void> {
   if (!canAccessPage(page)) {
     say(t('dsh.nav.forbiddenPage'))
@@ -192,12 +199,12 @@ async function go(page: DashboardPageId, tab?: string, fromHistory = false): Pro
   if (tab) dashboardState.tabs[page] = tab
   writeHash(changed && !fromHistory)
   await nextTick()
-  document.querySelector<HTMLElement>('.db-main h2')?.focus?.()
+  focusPageHeading()
   window.scrollTo({ top: 0 })
 }
 
 function onPageEnter(): void {
-  document.querySelector<HTMLElement>('.db-main h2')?.focus?.()
+  focusPageHeading()
 }
 
 function setTab(tab: string): void {

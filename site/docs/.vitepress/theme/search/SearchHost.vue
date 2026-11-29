@@ -5,7 +5,7 @@
  * Replaces VitePress' monolithic local search box while keeping navbar button compatibility selectors
  * (`.VPNavBarSearch`, `#local-search`).
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useData, useRouter } from 'vitepress'
 import { useT } from '../../i18n/useT.ts'
 import { splitLocale } from '../core/route.ts'
@@ -29,6 +29,7 @@ const activeIndex = ref(0)
 const revision = ref(0)
 
 let restoreFocusEl: HTMLElement | null = null
+let closeFocusRaf = 0
 
 const localeKeys = computed(() =>
   Object.keys(site.value.locales ?? {}).filter((k) => k !== 'root'),
@@ -106,6 +107,10 @@ watch(currentGroupId, (grp) => {
 })
 
 function openSearch(): void {
+  if (closeFocusRaf && typeof cancelAnimationFrame !== 'undefined') {
+    cancelAnimationFrame(closeFocusRaf)
+    closeFocusRaf = 0
+  }
   if (typeof document !== 'undefined') {
     restoreFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : triggerRef.value
   }
@@ -113,6 +118,11 @@ function openSearch(): void {
   scope.value = currentGroupId.value ? 'group' : 'all'
   isOpen.value = true
   loadIndex(true)
+  void nextTick(() => {
+    if (isOpen.value) {
+      backdropRef.value?.querySelector<HTMLInputElement>('input')?.focus()
+    }
+  })
 }
 
 function loadIndex(forceRetry = false): void {
@@ -125,8 +135,15 @@ function closeSearch(): void {
   isOpen.value = false
   const target = restoreFocusEl ?? triggerRef.value
   restoreFocusEl = null
+  if (closeFocusRaf && typeof cancelAnimationFrame !== 'undefined') {
+    cancelAnimationFrame(closeFocusRaf)
+    closeFocusRaf = 0
+  }
   if (target && typeof requestAnimationFrame !== 'undefined') {
-    requestAnimationFrame(() => target.focus())
+    closeFocusRaf = requestAnimationFrame(() => {
+      closeFocusRaf = 0
+      if (!isOpen.value) target.focus()
+    })
   }
 }
 
@@ -290,6 +307,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleGlobalKeyDown)
   if (revisionFrame && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(revisionFrame)
+  if (closeFocusRaf && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(closeFocusRaf)
 })
 </script>
 
@@ -313,7 +331,13 @@ onBeforeUnmount(() => {
 
     <Teleport to="body">
       <Transition name="lec-modal">
-        <div v-if="isOpen" ref="backdropRef" class="lec-search-backdrop" @mousedown.self="closeSearch">
+        <div
+          v-if="isOpen"
+          ref="backdropRef"
+          class="lec-search-backdrop"
+          :inert="!isOpen || undefined"
+          @mousedown.self="closeSearch"
+        >
           <LecSlot name="SearchPanel" v-bind="panelProps" />
         </div>
       </Transition>

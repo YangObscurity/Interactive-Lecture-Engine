@@ -163,8 +163,10 @@ function resolveMountAnchor(): void {
 
 function setStatus(newStatus: ProgressStatus): void {
   if (!isLecture.value) return
+  const prev = status.value
   const info = lectureInfo.value
   progress.set(info.lectureId, newStatus, { groupId: info.groupDir || info.groupId })
+  justCompleted.value = prev !== 'completed' && newStatus === 'completed'
   showStatusToast(info.lectureId.toUpperCase(), toLegacyStatus(newStatus))
 }
 
@@ -182,17 +184,10 @@ function handleRetrySync(): void {
   retryFailedNotionSync()
 }
 
-watch(status, (next, prev) => {
-  if (next === 'completed' && prev && prev !== 'completed') {
-    justCompleted.value = true
-  } else if (next !== 'completed') {
-    justCompleted.value = false
-  }
-})
-
 watch(
   () => route.path,
   () => {
+    justCompleted.value = false
     if (isMounted.value) {
       nextTick(() => {
         resolveMountAnchor()

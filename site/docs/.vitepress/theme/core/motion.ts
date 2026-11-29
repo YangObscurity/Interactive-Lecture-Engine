@@ -117,6 +117,10 @@ export const routeTransitionFeature: PageFeature = {
     let cleaned = false
     let timer: ReturnType<typeof setTimeout> | null = null
 
+    const onAnimEnd = (ev: AnimationEvent) => {
+      if (ev.target === target && ev.animationName === 'lec-route-in') cleanup()
+    }
+
     const cleanup = () => {
       if (cleaned) return
       cleaned = true
@@ -124,10 +128,11 @@ export const routeTransitionFeature: PageFeature = {
         clearTimeout(timer)
         timer = null
       }
+      target.removeEventListener('animationend', onAnimEnd)
       target.classList.remove(ROUTE_ENTER_CLASS)
     }
 
-    target.addEventListener('animationend', cleanup, { once: true, signal: ctx.signal })
+    target.addEventListener('animationend', onAnimEnd, { signal: ctx.signal })
     timer = setTimeout(cleanup, durMs + 80)
     ctx.defer(cleanup)
   },

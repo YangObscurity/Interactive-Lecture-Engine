@@ -1069,8 +1069,7 @@ body.is-resizing-ai-sidebar {
   transition:
     transform var(--lec-dur-fast) var(--lec-ease-out),
     border-color var(--lec-dur-fast) var(--lec-ease-out),
-    background-color var(--lec-dur-fast) var(--lec-ease-out),
-    box-shadow var(--lec-dur-fast) var(--lec-ease-out);
+    background-color var(--lec-dur-fast) var(--lec-ease-out);
   user-select: none;
 }
 .ai-trigger-tab:hover {

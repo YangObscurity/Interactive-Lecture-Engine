@@ -222,12 +222,31 @@ export class MapViewport {
     this.commit()
   }
 
+  private motionMs(token: string, fallbackMs: number): number {
+    const root = this.stage.ownerDocument.documentElement
+    if (this.opts.reducedMotion) {
+      if (this.opts.reducedMotion()) return 0
+      const win = this.stage.ownerDocument.defaultView
+      if (!root || !win || typeof win.getComputedStyle !== 'function') return fallbackMs
+      const prop = token.startsWith('--') ? token : `--lec-${token}`
+      const raw = win.getComputedStyle(root).getPropertyValue(prop).trim()
+      if (!raw) return fallbackMs
+      const match = /^([0-9]*\.?[0-9]+)\s*(ms|s)?$/i.exec(raw)
+      if (!match) return fallbackMs
+      const num = Number(match[1])
+      if (!Number.isFinite(num) || num < 0) return fallbackMs
+      const unit = (match[2] ?? 'ms').toLowerCase()
+      return unit === 's' ? Math.round(num * 1000) : Math.round(num)
+    }
+    return readMotionMs(token, fallbackMs, root)
+  }
+
   /** Show the whole content. Default is instant (`fitOnMount`, resize, Reset); pass `{ animate: true }` for opt-in animated fit. */
   fit(options?: { animate?: boolean }): void {
     const stageSize = this.size()
     const target = fitTransform(this.opts.content(), stageSize, this.insets().top)
     if (options?.animate === true) {
-      const ms = readMotionMs('--lec-dur-deliberate', 340, this.stage.ownerDocument.documentElement)
+      const ms = this.motionMs('--lec-dur-deliberate', 340)
       this.animateTo(target, ms)
       return
     }
@@ -260,14 +279,14 @@ export class MapViewport {
   /** Centre the canvas point (cx, cy) at `ladder(max(scale, 0.7))`, animated. */
   panTo(cx: number, cy: number): void {
     this.touch()
-    const ms = readMotionMs('--lec-dur-deliberate', PAN_MS, this.stage.ownerDocument.documentElement)
+    const ms = this.motionMs('--lec-dur-deliberate', PAN_MS)
     this.animateTo(panToTarget(this.T, cx, cy, this.size()), ms)
   }
 
   /** Show a canvas box completely, clear of the HUD (and of the side panel when `panelOpen`), animated. */
   zoomToBox(box: Box, options: { panelOpen?: boolean } = {}): void {
     this.touch()
-    const ms = readMotionMs('--lec-dur-deliberate', ZOOM_BOX_MS, this.stage.ownerDocument.documentElement)
+    const ms = this.motionMs('--lec-dur-deliberate', ZOOM_BOX_MS)
     this.animateTo(boxTransform(box, this.size(), this.insets(options.panelOpen === true)), ms)
   }
 

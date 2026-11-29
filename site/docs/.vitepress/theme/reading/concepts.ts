@@ -363,13 +363,23 @@ export const conceptsFeature: PageFeature = {
     }
 
     const hideCard = (immediate = false) => {
-      cancelHide()
-      cancelClosing()
+      if (hideTimer) {
+        window.clearTimeout(hideTimer)
+        hideTimer = 0
+      }
       hoverToken++
       activeAnchor = null
       if (!cardEl || cardEl.hidden) return
       const card = cardEl
-      const durMs = immediate || prefersReducedMotion() ? 0 : readMotionMs('--lec-dur-fast', 150)
+      if (card.dataset.state === 'closing' && !immediate) return
+      if (immediate || prefersReducedMotion() || card.dataset.state !== 'open') {
+        cancelClosing()
+        card.removeAttribute('data-state')
+        card.hidden = true
+        return
+      }
+      cancelClosing()
+      const durMs = readMotionMs('--lec-dur-fast', 150)
       if (durMs <= 0) {
         card.removeAttribute('data-state')
         card.hidden = true
@@ -456,14 +466,15 @@ export const conceptsFeature: PageFeature = {
         const entry = items[slug]
         if (!entry) return
         const card = ensureCard()
-        const wasOpen = !card.hidden && card.dataset.state === 'open'
+        const wasVisible = !card.hidden
         cancelClosing()
         renderEntry(card, entry, anchor.getAttribute('href') || '')
         positionTooltipCard(card, anchor)
-        if (wasOpen || prefersReducedMotion()) {
+        if (wasVisible || prefersReducedMotion()) {
           card.dataset.state = 'open'
         } else {
           card.removeAttribute('data-state')
+          void card.offsetWidth
           openRaf = window.requestAnimationFrame(() => {
             openRaf = 0
             if (signal.aborted || cardEl !== card || card.hidden || activeAnchor !== anchor) return

@@ -64,6 +64,7 @@
 }
 .lec-fade-leave-active {
   transition: opacity var(--lec-dur-fast) var(--lec-ease-snap);
+  pointer-events: none;
 }
 .lec-fade-enter-from,
 .lec-fade-leave-to {
@@ -109,7 +110,7 @@
 
 /* Modal backdrop + inner dialog (e.g. SearchHost + SearchPanel) */
 .lec-modal-enter-active {
-  transition: opacity var(--lec-dur-fast) var(--lec-ease-out);
+  transition: opacity var(--lec-dur-base) var(--lec-ease-out);
 }
 .lec-modal-leave-active {
   transition: opacity var(--lec-dur-fast) var(--lec-ease-snap);
@@ -191,8 +192,10 @@ html.lec-theme-switching .db-shell {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
     scroll-behavior: auto !important;
   }
 
@@ -204,12 +207,15 @@ html.lec-theme-switching .db-shell {
   }
 }
 
+html[data-lec-motion='reduced'],
 html[data-lec-motion='reduced'] *,
 html[data-lec-motion='reduced'] *::before,
 html[data-lec-motion='reduced'] *::after {
   animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
   scroll-behavior: auto !important;
 }
 

@@ -190,6 +190,7 @@ test.describe('WP-M3 reading, sidebar & dashboard transitions', () => {
     expect(parseCssMs(readerFast)).not.toBe(parseCssMs(datasheetFast))
 
     // 1) Explicit html[data-lec-motion="reduced"] attribute
+    await page.setViewportSize({ width: 1280, height: 900 })
     await page.evaluate(() => document.documentElement.setAttribute('data-lec-motion', 'reduced'))
     const attrReduced = await page.locator('.lec-progress-card').evaluate((el) => {
       const cs = getComputedStyle(el)
@@ -200,6 +201,24 @@ test.describe('WP-M3 reading, sidebar & dashboard transitions', () => {
     })
     expect(attrReduced.td).toBeLessThanOrEqual(0.001)
     expect(attrReduced.ad).toBeLessThanOrEqual(0.001)
+
+    // H1: root scroll-behavior collapses to 'auto' and collapsed sidebar .items transitionDelay collapses to '0s'
+    const rootScrollBehavior = await page.evaluate(
+      () => getComputedStyle(document.documentElement).scrollBehavior,
+    )
+    expect(rootScrollBehavior).toBe('auto')
+
+    const collapsible = page.locator('.VPSidebar .VPSidebarItem.collapsible').first()
+    if ((await collapsible.count()) > 0) {
+      if (!(await collapsible.evaluate((el) => el.classList.contains('collapsed')))) {
+        await collapsible.locator(':scope > .item').click()
+        await expect(collapsible).toHaveClass(/\bcollapsed\b/)
+      }
+      const collapsedDelay = await collapsible
+        .locator(':scope > .items')
+        .evaluate((el) => getComputedStyle(el).transitionDelay)
+      expect(collapsedDelay).toBe('0s')
+    }
 
     // 2) OS prefers-reduced-motion: reduce (without explicit attribute)
     await page.evaluate(() => document.documentElement.removeAttribute('data-lec-motion'))

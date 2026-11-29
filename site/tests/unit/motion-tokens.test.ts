@@ -175,4 +175,52 @@ describe('routeTransitionFeature lifecycle', () => {
 
     lc.destroy()
   })
+
+  it('ignores descendant or unrelated animationend events and cleans up only on target lec-route-in', async () => {
+    vi.useFakeTimers()
+    document.documentElement.style.setProperty('--lec-dur-base', '200ms')
+    document.body.innerHTML =
+      '<div class="VPDoc"><div class="content-container"><span class="child">Page</span></div></div>'
+    const target = document.querySelector<HTMLElement>('.VPDoc .content-container')!
+    const child = document.querySelector<HTMLElement>('.child')!
+
+    const lc = createLifecycle([routeTransitionFeature])
+    await lc.enter('/g01/L01')
+    await lc.enter('/g01/L02')
+    expect(target.classList.contains(ROUTE_ENTER_CLASS)).toBe(true)
+
+    const mkAnimEnd = (animationName: string): Event => {
+      const ev = new Event('animationend', { bubbles: true })
+      Object.defineProperty(ev, 'animationName', { value: animationName })
+      return ev
+    }
+
+    // Descendant animationend (even with lec-route-in) must NOT strip the class
+    child.dispatchEvent(mkAnimEnd('lec-route-in'))
+    expect(target.classList.contains(ROUTE_ENTER_CLASS)).toBe(true)
+
+    // Unrelated animationName on target itself must NOT strip the class
+    target.dispatchEvent(mkAnimEnd('other-anim'))
+    expect(target.classList.contains(ROUTE_ENTER_CLASS)).toBe(true)
+
+    // Exact target + lec-route-in cleans up immediately
+    target.dispatchEvent(mkAnimEnd('lec-route-in'))
+    expect(target.classList.contains(ROUTE_ENTER_CLASS)).toBe(false)
+
+    lc.destroy()
+  })
+})
+
+describe('styles/motion.css contract', () => {
+  it('enforces reduced-motion delays & html root brake, modal enter duration, and fade leave pointer-events', () => {
+    const motionCss = fs.readFileSync(
+      path.join(SITE_DIR, 'docs', '.vitepress', 'theme', 'styles', 'motion.css'),
+      'utf8',
+    )
+    expect(motionCss).toContain('transition-delay: 0s !important;')
+    expect(motionCss).toContain('animation-delay: 0s !important;')
+    expect(motionCss).toContain("html[data-lec-motion='reduced'],")
+    expect(motionCss).toMatch(/\.lec-fade-leave-active\s*\{[^}]*pointer-events:\s*none;/s)
+    expect(motionCss).toMatch(/\.lec-modal-enter-active\s*\{[^}]*var\(--lec-dur-base\)/s)
+  })
 })

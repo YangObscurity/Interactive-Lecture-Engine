@@ -205,4 +205,112 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
     expect(bodyOverflow).not.toBe('hidden')
     expect(pageErrors).toEqual([])
   })
+
+  test('M2 regression: rapid lightbox close + immediate reopen preserves chart-modal-open and cleans up on final close', async ({
+    page,
+    pageErrors,
+  }) => {
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem('vitepress-theme-appearance', 'light')
+        localStorage.setItem('lecture:reader-prefs', JSON.stringify({ theme: 'reader' }))
+      } catch {
+        /* ignore */
+      }
+    })
+    await gotoAndSettle(page, '/mea/L05')
+
+    const thumbMedia = page.locator('figure.lec-fig .lec-fig-media').first()
+    await thumbMedia.scrollIntoViewIfNeeded()
+    await thumbMedia.click()
+
+    const viewer = page.locator('.pswp.chart-modal')
+    await expect(viewer).toBeVisible()
+    await expect(page.locator('html')).toHaveClass(/chart-modal-open/)
+
+    // Trigger Escape (starts async fade hide) and immediately reopen before fade completes
+    await page.keyboard.press('Escape')
+    await thumbMedia.evaluate((el) => (el as HTMLElement).click())
+
+    await expect(viewer).toBeVisible()
+    await expect(page.locator('html')).toHaveClass(/chart-modal-open/)
+
+    // Wait past the previous viewer's hideAnimationDuration (~150ms) to confirm no delayed cleanup strips the lock
+    await page.waitForTimeout(260)
+    await expect(viewer).toBeVisible()
+    await expect(page.locator('html')).toHaveClass(/chart-modal-open/)
+
+    // Final close must remove viewer, chart-modal-open, and restore body overflow cleanly
+    await page.keyboard.press('Escape')
+    await expect(viewer).toHaveCount(0)
+    await expect(page.locator('html')).not.toHaveClass(/chart-modal-open/)
+    const bodyOverflow = await page.evaluate(() => document.body.style.overflow)
+    expect(bodyOverflow).not.toBe('hidden')
+    expect(pageErrors).toEqual([])
+  })
+
+  test('M4 regression: settings Restore defaults resets Reduced Motion switch and removes data-lec-motion', async ({
+    page,
+    pageErrors,
+  }) => {
+    await page.addInitScript(() => {
+      try {
+        if (sessionStorage.getItem('wp-m2-m4-seeded')) return
+        sessionStorage.setItem('wp-m2-m4-seeded', '1')
+        localStorage.setItem('vitepress-theme-appearance', 'light')
+        localStorage.setItem('lecture:reader-prefs', JSON.stringify({ theme: 'reader', reducedMotion: true }))
+      } catch {
+        /* ignore */
+      }
+    })
+    await gotoAndSettle(page, '/mea/L02')
+    await expect(page.locator('html')).toHaveAttribute('data-lec-motion', 'reduced')
+
+    await page.locator('[data-lec-settings-btn]').click()
+    const panel = page.locator('[data-lec-settings-panel]')
+    await expect(panel).toBeVisible()
+    const rmSwitch = panel.locator('[data-lec-reduced-motion]')
+    await expect(rmSwitch).toBeChecked()
+
+    await panel.locator('[data-lec-settings-restore]').click()
+    await expect(rmSwitch).not.toBeChecked()
+    await expect(page.locator('html')).not.toHaveAttribute('data-lec-motion', 'reduced')
+
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('lecture:reader-prefs') || '{}'))
+    expect(saved.reducedMotion).toBeUndefined()
+    expect(pageErrors).toEqual([])
+  })
+
+  test('L5 regression: rapid Ctrl+K -> Esc -> Ctrl+K keeps focus inside search input', async ({
+    page,
+    pageErrors,
+  }) => {
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem('vitepress-theme-appearance', 'light')
+        localStorage.setItem('lecture:reader-prefs', JSON.stringify({ theme: 'reader' }))
+      } catch {
+        /* ignore */
+      }
+    })
+    await gotoAndSettle(page, '/mea/L03')
+
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(page.locator('#lec-search-input')).toBeFocused()
+
+    // Rapid close + immediate reopen during <Transition name="lec-modal"> leave
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('ControlOrMeta+k')
+
+    await expect(page.locator('[data-slot="SearchPanel"]')).toBeVisible()
+    await expect(page.locator('#lec-search-input')).toBeFocused()
+    await page.waitForTimeout(180)
+    await expect(page.locator('#lec-search-input')).toBeFocused()
+
+    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-slot="SearchPanel"]')).toHaveCount(0)
+    expect(pageErrors).toEqual([])
+  })
 })

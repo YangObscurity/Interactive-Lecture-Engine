@@ -679,16 +679,19 @@ export function closeModal(): void {
 }
 
 function cleanupViewer(viewer: ActiveViewer): void {
-  if (active === viewer) active = null
+  const isCurrent = active === viewer
+  if (isCurrent) active = null
   unmountActiveChart(viewer)
   viewer.listeners.abort()
-  document.documentElement.classList.remove('chart-modal-open')
-  const opener = viewer.opener
-  if (opener && opener.isConnected && typeof opener.focus === 'function') {
-    try {
-      opener.focus({ preventScroll: true })
-    } catch {
-      /* ignore */
+  if (!active) {
+    document.documentElement.classList.remove('chart-modal-open')
+    const opener = viewer.opener
+    if (opener && opener.isConnected && typeof opener.focus === 'function') {
+      try {
+        opener.focus({ preventScroll: true })
+      } catch {
+        /* ignore */
+      }
     }
   }
 }
@@ -832,7 +835,19 @@ export function openUnifiedViewer(
   explicitStartIndex = 0,
 ): void {
   if (typeof document === 'undefined') return
-  if (active) closeModal()
+  if (active) {
+    const prev = active
+    const prevEl = prev.pswp.element
+    active = null
+    prev.listeners.abort()
+    unmountActiveChart(prev)
+    try {
+      prev.pswp.destroy()
+    } catch {
+      /* ignore */
+    }
+    prevEl?.remove()
+  }
   const seq = ++openSeq
 
   let slides: ViewerSlide[]
@@ -1183,7 +1198,9 @@ function startViewer(
 
   pswp.on('close', () => {
     unmountActiveChart(viewer)
-    document.documentElement.classList.remove('chart-modal-open')
+    if (active === viewer || active === null) {
+      document.documentElement.classList.remove('chart-modal-open')
+    }
   })
 
   pswp.on('destroy', () => {
