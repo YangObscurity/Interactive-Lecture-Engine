@@ -1209,11 +1209,14 @@ function startViewer(
 
   pswp.on('openingAnimationEnd', () => {
     if (viewer.closeRequested && active === viewer) {
-      try {
-        pswp.close()
-      } catch {
-        cleanupViewer(viewer)
-      }
+      queueMicrotask(() => {
+        if (active !== viewer) return
+        try {
+          pswp.close()
+        } catch {
+          cleanupViewer(viewer)
+        }
+      })
     }
   })
 

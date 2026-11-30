@@ -205,6 +205,12 @@ test.describe('WP-M2: overlay & navigation transitions', () => {
     await page.keyboard.press('Escape')
     await expect(viewer).toHaveCount(0)
     await expect(page.locator('html')).not.toHaveClass(/chart-modal-open/)
+    await expect(thumbMedia).toBeFocused()
+
+    // Verify PhotoSwipe's document focusin trap was cleaned up (focusing an outside control stays there)
+    const outsideControl = page.locator('.lec-search-btn')
+    await outsideControl.focus()
+    await expect(outsideControl).toBeFocused()
 
     // Re-open, let opening fade settle, then close cleanly with scroll lock released on destroy
     await thumbMedia.click()
