@@ -60,7 +60,7 @@ const jsonMsg = ref('')
 const jsonErr = ref(false)
 
 function validateJson(): void {
-  const res = validateThemeImportJson(jsonInput.value)
+  const res = validateThemeImportJson(jsonInput.value, activeTheme.value === 'datasheet' ? 'datasheet' : 'reader')
   jsonErr.value = !res.ok
   jsonMsg.value = res.ok ? t('dsh.lk.jsonOk', { n: res.tokenCount }) : 'message' in res ? res.message : 'invalid'
 }

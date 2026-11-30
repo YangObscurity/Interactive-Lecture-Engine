@@ -17,6 +17,7 @@ import { PROSE_SIZES, type ProseSize } from '../tokens/contract'
 import {
   applyCustomTintToRoot,
   applyThemeLayerToRoot,
+  clearCustomTintProps,
   computeCustomTint,
   readCustomTint,
   readReaderThemeLayer,
@@ -222,11 +223,10 @@ function applyRootAppearance(
   const root = document.documentElement
   const applied = applyPrefs(root, targetPrefs, THEME_RUNTIME)
   const themeId = applied['data-lec-theme']
+  clearCustomTintProps(root)
   applyThemeLayerToRoot(root, layer, dark, applied['data-lec-tint'])
   if (customCfg && !dark && themeId === 'reader') {
-    applyCustomTintToRoot(root, customCfg)
-  } else {
-    applyCustomTintToRoot(root, null)
+    applyCustomTintToRoot(root, customCfg, { preserveLayer: true })
   }
 }
 
@@ -400,7 +400,7 @@ async function onThemeFilePicked(e: Event): Promise<void> {
   if (!file) return
   try {
     const raw = await file.text()
-    const res = validateThemeImportJson(raw)
+    const res = validateThemeImportJson(raw, activeThemeId.value === 'datasheet' ? 'datasheet' : 'reader')
     if (!res.ok) {
       themeImportError.value = true
       themeImportMsg.value = t('settings.themeJsonError', {

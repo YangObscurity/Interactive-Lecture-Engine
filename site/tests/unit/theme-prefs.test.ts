@@ -436,14 +436,80 @@ describe('cross-theme button & badge contrast guards', () => {
     expect(badHex.accent).toBe('')
     expect(badHex.onAccent).toBe('')
 
-    // L2 coexistence: readerThemeLayer with danger + light readerCustomTint clears dark-only props on first paint
+    // Coexistence: valid readerThemeLayer danger (#991B1B) + light readerCustomTint preserves --lec-danger on first paint & runtime
     document.documentElement.removeAttribute('style')
+    document.documentElement.setAttribute('data-lec-theme', 'reader')
     localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ theme: 'reader' }))
     localStorage.setItem('vitepress-theme-appearance', 'light')
-    localStorage.setItem(STORAGE_KEYS.readerThemeLayer, JSON.stringify({ modes: { light: { danger: '#B3261E' } } }))
+    localStorage.setItem(STORAGE_KEYS.readerThemeLayer, JSON.stringify({ modes: { light: { danger: '#991B1B' } } }))
     localStorage.setItem(STORAGE_KEYS.readerCustomTint, JSON.stringify({ hue: 42, lightness: 95 }))
     new Function(headScript(RT))()
-    expect(document.documentElement.style.getPropertyValue('--lec-danger')).toBe('')
+    expect(document.documentElement.style.getPropertyValue('--lec-danger').toUpperCase()).toBe('#991B1B')
+
+    // Runtime order (clearCustomTintProps -> applyThemeLayerToRoot -> applyCustomTintToRoot preserveLayer) matches headScript
+    clearCustomTintProps(document.documentElement)
+    applyThemeLayerToRoot(document.documentElement, { modes: { light: { danger: '#991B1B' } } }, false)
+    expect(applyCustomTintToRoot(document.documentElement, { hue: 42, lightness: 95 }, { preserveLayer: true })).toBe(true)
+    expect(document.documentElement.style.getPropertyValue('--lec-danger').toUpperCase()).toBe('#991B1B')
+
+    // Dark custom tint overrides --lec-danger with dark-polarity danger, and switching back restores theme-layer danger
+    expect(applyCustomTintToRoot(document.documentElement, { hue: 220, lightness: 18 }, { preserveLayer: true })).toBe(true)
+    expect(document.documentElement.style.getPropertyValue('--lec-danger').toUpperCase()).not.toBe('#991B1B')
+    clearCustomTintProps(document.documentElement)
+    applyThemeLayerToRoot(document.documentElement, { modes: { light: { danger: '#991B1B' } } }, false)
+    expect(applyCustomTintToRoot(document.documentElement, { hue: 42, lightness: 95 }, { preserveLayer: true })).toBe(true)
+    expect(document.documentElement.style.getPropertyValue('--lec-danger').toUpperCase()).toBe('#991B1B')
+
+    // Skin-aware dark chip defaults: datasheet dark chip is #0A120E (dark), while reader dark chip is #E2E5E9 (light)
+    const darkBlackChipText = JSON.stringify({ modes: { dark: { 'chip-text': '#000000' } } })
+    expect(validateThemeImportJson(darkBlackChipText, 'datasheet').ok).toBe(false)
+    expect(validateThemeImportJson(darkBlackChipText, 'reader').ok).toBe(true)
+
+    const runDatasheetDark = (layer: Record<string, unknown>) => {
+      document.documentElement.removeAttribute('style')
+      document.documentElement.setAttribute('data-lec-theme', 'datasheet')
+      applyThemeLayerToRoot(document.documentElement, layer as { modes?: Record<string, Record<string, string>> }, true)
+      const fromRuntime = document.documentElement.style.getPropertyValue('--lec-chip-text')
+
+      document.documentElement.removeAttribute('style')
+      document.documentElement.classList.add('dark')
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ theme: 'datasheet' }))
+      localStorage.removeItem(STORAGE_KEYS.readerCustomTint)
+      localStorage.setItem('vitepress-theme-appearance', 'dark')
+      localStorage.setItem(STORAGE_KEYS.readerThemeLayer, JSON.stringify(layer))
+      new Function(headScript(RT))()
+      const fromHead = document.documentElement.style.getPropertyValue('--lec-chip-text')
+      document.documentElement.classList.remove('dark')
+      expect(fromHead).toBe(fromRuntime)
+      return fromRuntime
+    }
+    expect(runDatasheetDark({ modes: { dark: { 'chip-text': '#000000' } } })).toBe('')
+    expect(runDatasheetDark({ modes: { dark: { 'chip-text': '#FFFFFF' } } })).toBe('#FFFFFF')
+
+    // Skin-aware light chip defaults: datasheet:light chip #1C2B3A vs #8A8A8A is 4.18:1 (<4.5), while reader:light chip #1F2328 vs #8A8A8A is 4.57:1 (>=4.5)
+    const lightGrayChipText = JSON.stringify({ modes: { light: { 'chip-text': '#8A8A8A' } } })
+    expect(validateThemeImportJson(lightGrayChipText, 'datasheet').ok).toBe(false)
+    expect(validateThemeImportJson(lightGrayChipText, 'reader').ok).toBe(true)
+
+    const runSkinLight = (skin: 'datasheet' | 'reader', layer: Record<string, unknown>) => {
+      document.documentElement.removeAttribute('style')
+      document.documentElement.setAttribute('data-lec-theme', skin)
+      applyThemeLayerToRoot(document.documentElement, layer as { modes?: Record<string, Record<string, string>> }, false)
+      const fromRuntime = document.documentElement.style.getPropertyValue('--lec-chip-text')
+
+      document.documentElement.removeAttribute('style')
+      document.documentElement.classList.remove('dark')
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ theme: skin }))
+      localStorage.removeItem(STORAGE_KEYS.readerCustomTint)
+      localStorage.setItem('vitepress-theme-appearance', 'light')
+      localStorage.setItem(STORAGE_KEYS.readerThemeLayer, JSON.stringify(layer))
+      new Function(headScript(RT))()
+      const fromHead = document.documentElement.style.getPropertyValue('--lec-chip-text')
+      expect(fromHead).toBe(fromRuntime)
+      return fromRuntime
+    }
+    expect(runSkinLight('datasheet', { modes: { light: { 'chip-text': '#8A8A8A' } } })).toBe('')
+    expect(runSkinLight('reader', { modes: { light: { 'chip-text': '#8A8A8A' } } })).toBe('#8A8A8A')
 
     // dashboardDevExtras custom bg/surface-only payload continues to pass
     const customBgOnly = validateThemeImportJson(
