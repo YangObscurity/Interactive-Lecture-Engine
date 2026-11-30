@@ -9,7 +9,9 @@ import { STORAGE_KEYS } from '../../docs/.vitepress/site.config.mts'
 import { contrast } from '../../docs/.vitepress/theme/tokens/color'
 import {
   SKIN_PALETTES,
+  applyCustomTintToRoot,
   applyThemeLayerToRoot,
+  clearCustomTintProps,
   computeCustomTint,
   validateThemeImportJson,
 } from '../../docs/.vitepress/theme/tokens/customTint'
@@ -270,6 +272,13 @@ describe('cross-theme button & badge contrast guards', () => {
         expect(contrast(onAccent, accent), `accent @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
         expect(contrast(onAccent, danger), `danger @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
         expect(contrast(chipText, chip), `chip @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
+        if (res.dark) {
+          const warning = res.tokens['--lec-warning'] ?? ''
+          const doneText = res.tokens['--lec-done-text'] ?? ''
+          expect(contrast(danger, res.surfaceHex), `danger vs surface @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
+          expect(contrast(warning, res.surfaceHex), `warning vs surface @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
+          expect(contrast(doneText, res.surfaceHex), `done-text vs surface @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
+        }
 
         document.documentElement.removeAttribute('style')
         localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ theme: 'reader' }))
@@ -283,35 +292,108 @@ describe('cross-theme button & badge contrast guards', () => {
     expect(passCount).toBeGreaterThan(50)
   })
 
-  it('validateThemeImportJson, applyThemeLayerToRoot, and headScript guard accent/on-accent and chip/chip-text contrast', () => {
-    const whiteOnWhiteAccent = validateThemeImportJson(
-      JSON.stringify({ modes: { light: { accent: '#FFFFFF', 'on-accent': '#FFFFFF' } } }),
-    )
-    expect(whiteOnWhiteAccent.ok).toBe(false)
-
-    const lightChipWhiteText = validateThemeImportJson(
-      JSON.stringify({ modes: { light: { chip: '#F5F6F3', 'chip-text': '#FFFFFF' } } }),
-    )
-    expect(lightChipWhiteText.ok).toBe(false)
-
-    const yellowAccent = validateThemeImportJson(JSON.stringify({ modes: { light: { accent: '#FFE066' } } }))
-    expect(yellowAccent.ok).toBe(true)
-    if (yellowAccent.ok) {
-      expect(yellowAccent.layer.modes?.light?.['on-accent']).toBe('#000000')
+  it('clearCustomTintProps and dark-to-light applyCustomTintToRoot remove all 8 dark-only custom tint properties', () => {
+    const darkOnlyProps = [
+      '--lec-danger',
+      '--lec-warning',
+      '--lec-done',
+      '--lec-done-text',
+      '--lec-chip',
+      '--lec-chip-text',
+      '--lec-chip-edge',
+      '--lec-canvas',
+    ] as const
+    expect(applyCustomTintToRoot(document.documentElement, { hue: 220, lightness: 18 })).toBe(true)
+    for (const prop of darkOnlyProps) {
+      expect(document.documentElement.style.getPropertyValue(prop), `dark sets ${prop}`).not.toBe('')
     }
 
-    // applyThemeLayerToRoot auto-derives --lec-on-accent when absent
-    document.documentElement.removeAttribute('style')
-    applyThemeLayerToRoot(document.documentElement, { modes: { light: { accent: '#FFE066' } } }, false)
-    expect(document.documentElement.style.getPropertyValue('--lec-on-accent')).toBe('#000000')
+    // Switching directly from dark custom tint to light custom tint cleans up all dark-only props
+    expect(applyCustomTintToRoot(document.documentElement, { hue: 42, lightness: 95 })).toBe(true)
+    for (const prop of darkOnlyProps) {
+      expect(document.documentElement.style.getPropertyValue(prop), `light switch clears ${prop}`).toBe('')
+    }
+    expect(document.documentElement.style.getPropertyValue('--lec-bg')).not.toBe('')
 
-    // headScript also auto-derives --lec-on-accent when absent
-    document.documentElement.removeAttribute('style')
-    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ theme: 'reader' }))
-    localStorage.removeItem(STORAGE_KEYS.readerCustomTint)
-    localStorage.setItem(STORAGE_KEYS.readerThemeLayer, JSON.stringify({ modes: { light: { accent: '#FFE066' } } }))
-    new Function(headScript(RT))()
-    expect(document.documentElement.style.getPropertyValue('--lec-on-accent')).toBe('#000000')
+    // clearCustomTintProps removes all custom tint props including dark-only props
+    expect(applyCustomTintToRoot(document.documentElement, { hue: 220, lightness: 18 })).toBe(true)
+    clearCustomTintProps(document.documentElement)
+    for (const prop of [...darkOnlyProps, '--lec-bg', '--lec-accent', '--lec-on-accent']) {
+      expect(document.documentElement.style.getPropertyValue(prop), `clear removes ${prop}`).toBe('')
+    }
+  })
+
+  it('validateThemeImportJson, applyThemeLayerToRoot, and headScript guard accent/on-accent, chip/chip-text, danger, and malformed hex', () => {
+    // Low-contrast explicit pairs and single-sided low-contrast overrides are rejected by validateThemeImportJson
+    expect(
+      validateThemeImportJson(JSON.stringify({ modes: { light: { accent: '#FFFFFF', 'on-accent': '#FFFFFF' } } })).ok,
+    ).toBe(false)
+    expect(
+      validateThemeImportJson(JSON.stringify({ modes: { light: { chip: '#F5F6F3', 'chip-text': '#FFFFFF' } } })).ok,
+    ).toBe(false)
+    expect(
+      validateThemeImportJson(JSON.stringify({ modes: { light: { 'on-accent': '#111111' } } })).ok,
+    ).toBe(false)
+    // Light yellow accent on default white light bg fails bg contrast (and dark on-accent fails light danger)
+    expect(
+      validateThemeImportJson(JSON.stringify({ modes: { light: { accent: '#FFE066' } } })).ok,
+    ).toBe(false)
+
+    // Compliant dark mode yellow accent auto-derives #000000 and clears both dark bg and dark danger
+    const darkYellow = validateThemeImportJson(JSON.stringify({ modes: { dark: { accent: '#FFE066' } } }))
+    expect(darkYellow.ok).toBe(true)
+    if (darkYellow.ok) {
+      expect(darkYellow.layer.modes?.dark?.['on-accent']).toBe('#000000')
+    }
+
+    // Light chip yellow auto-derives #000000 chip-text
+    const lightChip = validateThemeImportJson(JSON.stringify({ modes: { light: { chip: '#FFE066' } } }))
+    expect(lightChip.ok).toBe(true)
+    if (lightChip.ok) {
+      expect(lightChip.layer.modes?.light?.['chip-text']).toBe('#000000')
+    }
+
+    // applyThemeLayerToRoot & headScript remediate low-contrast explicit pairs and omit bad single-sided overrides
+    const runBoth = (layer: Record<string, unknown>, isDark = false) => {
+      document.documentElement.removeAttribute('style')
+      applyThemeLayerToRoot(document.documentElement, layer as { modes?: Record<string, Record<string, string>> }, isDark)
+      const fromRuntime = {
+        onAccent: document.documentElement.style.getPropertyValue('--lec-on-accent'),
+        chipText: document.documentElement.style.getPropertyValue('--lec-chip-text'),
+        accent: document.documentElement.style.getPropertyValue('--lec-accent'),
+      }
+
+      document.documentElement.removeAttribute('style')
+      document.documentElement.classList.toggle('dark', isDark)
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ theme: 'reader' }))
+      localStorage.removeItem(STORAGE_KEYS.readerCustomTint)
+      localStorage.setItem('vitepress-theme-appearance', isDark ? 'dark' : 'light')
+      localStorage.setItem(STORAGE_KEYS.readerThemeLayer, JSON.stringify(layer))
+      new Function(headScript(RT))()
+      const fromHead = {
+        onAccent: document.documentElement.style.getPropertyValue('--lec-on-accent'),
+        chipText: document.documentElement.style.getPropertyValue('--lec-chip-text'),
+        accent: document.documentElement.style.getPropertyValue('--lec-accent'),
+      }
+      document.documentElement.classList.remove('dark')
+      expect(fromHead).toEqual(fromRuntime)
+      return fromRuntime
+    }
+
+    // White-on-white accent remediated to #000000
+    expect(runBoth({ modes: { light: { accent: '#FFFFFF', 'on-accent': '#FFFFFF' } } }).onAccent).toBe('#000000')
+    // Light chip + white chip-text remediated to #000000
+    expect(runBoth({ modes: { light: { chip: '#F5F6F3', 'chip-text': '#FFFFFF' } } }).chipText).toBe('#000000')
+    // Single-sided low-contrast on-accent omitted so skin default stays active
+    expect(runBoth({ modes: { light: { 'on-accent': '#111111' } } }).onAccent).toBe('')
+    // Compliant dark yellow accent auto-derives #000000
+    expect(runBoth({ modes: { dark: { accent: '#FFE066' } } }, true).onAccent).toBe('#000000')
+    // Light chip auto-derives #000000 chip-text
+    expect(runBoth({ modes: { light: { chip: '#FFE066' } } }).chipText).toBe('#000000')
+    // Malformed 5-digit hex and translucent 8-digit hex are ignored without corrupting --lec-on-accent
+    const badHex = runBoth({ modes: { light: { accent: '#12345', 'on-accent': '#00000010' } } })
+    expect(badHex.accent).toBe('')
+    expect(badHex.onAccent).toBe('')
 
     // dashboardDevExtras custom bg/surface-only payload continues to pass
     const customBgOnly = validateThemeImportJson(

@@ -32,7 +32,7 @@ const COMBOS: readonly ThemeCombo[] = [
   { label: 'reader + green', theme: 'reader', mode: 'light', tint: 'green' },
   { label: 'reader + dark', theme: 'reader', mode: 'dark' },
   { label: 'reader + custom light tint', theme: 'reader', mode: 'light', customTint: { hue: 160, lightness: 92 } },
-  { label: 'reader + custom dark tint', theme: 'reader', mode: 'dark', customTint: { hue: 220, lightness: 18 } },
+  { label: 'reader + custom dark tint', theme: 'reader', mode: 'light', customTint: { hue: 220, lightness: 18 } },
   { label: 'datasheet + light', theme: 'datasheet', mode: 'light' },
   { label: 'datasheet + dark', theme: 'datasheet', mode: 'dark' },
 ]
@@ -56,8 +56,10 @@ async function mockAdminSession(page: Page): Promise<void> {
 async function renderedContrast(locator: Locator): Promise<{ ratio: number; fg: string; bg: string }> {
   return locator.evaluate((el) => {
     function parseRgba(str: string): [number, number, number, number] {
-      const m = str.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i)
-      if (!m) return [0, 0, 0, 0]
+      const trimmed = str.trim().toLowerCase()
+      if (trimmed === 'transparent') return [0, 0, 0, 0]
+      const m = trimmed.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/)
+      if (!m) throw new Error(`Unparseable CSS color: "${str}"`)
       return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])]
     }
     function effectiveBg(node: Element | null): [number, number, number] {
@@ -135,6 +137,20 @@ test.describe('Cross-theme button & badge contrast', () => {
       await page.waitForSelector('html[data-hydrated="1"]')
       await page.waitForSelector('.lec-dashboard[data-dashboard-ready="1"]')
 
+      // Verify post-hydration DOM state actually activated the requested theme/mode/tint
+      await expect(page.locator('html')).toHaveAttribute('data-lec-theme', combo.theme)
+      await expect(page.locator('html')).toHaveClass(combo.mode === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/)
+      if (combo.tint) {
+        await expect(page.locator('html')).toHaveAttribute('data-lec-tint', combo.tint)
+      }
+      if (combo.customTint) {
+        const inlineBg = await page.evaluate(() => document.documentElement.style.getPropertyValue('--lec-bg').trim())
+        expect(inlineBg, `${combo.label} inline --lec-bg`).not.toBe('')
+        const expectedScheme = combo.customTint.lightness < 50 ? 'dark' : 'light'
+        const scheme = await page.evaluate(() => document.documentElement.style.colorScheme)
+        expect(scheme, `${combo.label} inline color-scheme`).toBe(expectedScheme)
+      }
+
       const firstCard = page.locator('[data-gallery-card]').first()
       await expect(firstCard).toBeVisible()
       await firstCard.click()
@@ -158,19 +174,15 @@ test.describe('Cross-theme button & badge contrast', () => {
         `${combo.label} close button (${closeRes.fg} on ${closeRes.bg})`,
       ).toBeGreaterThanOrEqual(4.5)
 
-      const footBtns = dialog.locator('.db-gal-lb-foot .db-btn')
-      const footCount = await footBtns.count()
-      expect(footCount).toBeGreaterThanOrEqual(1)
-      for (let i = 0; i < footCount; i += 1) {
-        const res = await renderedContrast(footBtns.nth(i))
+      const allBtns = dialog.locator('.db-btn:visible')
+      const visibleCount = await allBtns.count()
+      expect(visibleCount, `${combo.label} visible lightbox .db-btn count`).toBeGreaterThanOrEqual(2)
+      for (let i = 0; i < visibleCount; i += 1) {
+        const res = await renderedContrast(allBtns.nth(i))
         expect(
           res.ratio,
-          `${combo.label} footer button #${i} (${res.fg} on ${res.bg})`,
+          `${combo.label} lightbox button #${i} (${res.fg} on ${res.bg})`,
         ).toBeGreaterThanOrEqual(4.5)
-      }
-
-      if (combo.theme === 'datasheet' && combo.mode === 'light' && process.env.CONTRAST_SCREENSHOT_PATH) {
-        await page.screenshot({ path: process.env.CONTRAST_SCREENSHOT_PATH, fullPage: false })
       }
 
       expect(pageErrors).toEqual([])

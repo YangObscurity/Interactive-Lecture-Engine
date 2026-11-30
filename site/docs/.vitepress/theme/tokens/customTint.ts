@@ -254,9 +254,9 @@ export function computeCustomTint(hue: number, lightness: number): CustomTintRes
     '--lec-on-accent': onAccentHex,
   }
   if (dark) {
-    const dangerRes = searchContrast(66, 94, 2, 4, 85, bgHex, CUSTOM_TINT_MIN_CONTRAST)
-    const warningRes = searchContrast(62, 92, 2, 40, 82, bgHex, CUSTOM_TINT_MIN_CONTRAST)
-    const doneRes = searchContrast(60, 92, 2, 145, 58, bgHex, CUSTOM_TINT_MIN_CONTRAST)
+    const dangerRes = searchContrast(66, 94, 2, 4, 85, surfaceHex, CUSTOM_TINT_MIN_CONTRAST)
+    const warningRes = searchContrast(62, 92, 2, 40, 82, surfaceHex, CUSTOM_TINT_MIN_CONTRAST)
+    const doneRes = searchContrast(60, 92, 2, 145, 58, surfaceHex, CUSTOM_TINT_MIN_CONTRAST)
     tokens['--lec-danger'] = dangerRes.hex
     tokens['--lec-warning'] = warningRes.hex
     tokens['--lec-done'] = doneRes.hex
@@ -456,18 +456,37 @@ export function validateThemeImportJson(rawText: string): ThemeImportOutcome {
         }
       }
     }
-    if (vals.accent !== undefined || vals['on-accent'] !== undefined) {
+    if (vals.accent !== undefined || vals['on-accent'] !== undefined || vals.danger !== undefined) {
       const accHex = vals.accent ?? (modeName === 'dark' ? '#7EA8FF' : '#2155C4')
+      if (vals.accent !== undefined && parseHex(accHex) && parseHex(bgHex)) {
+        const bgRatio = contrast(accHex, bgHex)
+        if (bgRatio < CUSTOM_TINT_MIN_CONTRAST) {
+          return {
+            ok: false,
+            message: `Mode "${modeName}" accent contrast ${bgRatio.toFixed(2)}:1 against bg is below ${CUSTOM_TINT_MIN_CONTRAST}:1`,
+          }
+        }
+      }
       if (vals['on-accent'] === undefined && vals.accent !== undefined && parseHex(accHex)) {
         vals['on-accent'] = contrast('#FFFFFF', accHex) >= contrast('#000000', accHex) ? '#FFFFFF' : '#000000'
       }
       const onAccHex = vals['on-accent'] ?? (modeName === 'dark' ? '#17191E' : '#FFFFFF')
-      if (parseHex(accHex) && parseHex(onAccHex)) {
+      if ((vals.accent !== undefined || vals['on-accent'] !== undefined) && parseHex(accHex) && parseHex(onAccHex)) {
         const ratio = contrast(onAccHex, accHex)
         if (ratio < CUSTOM_TINT_MIN_CONTRAST) {
           return {
             ok: false,
             message: `Mode "${modeName}" on-accent contrast ${ratio.toFixed(2)}:1 is below ${CUSTOM_TINT_MIN_CONTRAST}:1`,
+          }
+        }
+      }
+      const effDangerHex = vals.danger ?? (modeName === 'dark' ? '#FF7B72' : '#C4302B')
+      if (parseHex(onAccHex) && parseHex(effDangerHex)) {
+        const dangerRatio = contrast(onAccHex, effDangerHex)
+        if (dangerRatio < CUSTOM_TINT_MIN_CONTRAST) {
+          return {
+            ok: false,
+            message: `Mode "${modeName}" on-accent contrast ${dangerRatio.toFixed(2)}:1 against danger is below ${CUSTOM_TINT_MIN_CONTRAST}:1`,
           }
         }
       }
@@ -531,16 +550,37 @@ export function applyThemeLayerToRoot(
   const values = layer.modes[modeKey] ?? layer.modes.light
   if (!values) return
   for (const [token, val] of Object.entries(values)) {
-    if (typeof val === 'string' && READER_OVERRIDABLE.has(token as ModeToken)) {
+    if (typeof val === 'string' && READER_OVERRIDABLE.has(token as ModeToken) && parseHex(val)) {
       root.style.setProperty(`--lec-${token}`, val)
     }
   }
-  if (typeof values.accent === 'string' && !values['on-accent'] && parseHex(values.accent)) {
-    const derived = contrast('#FFFFFF', values.accent) >= contrast('#000000', values.accent) ? '#FFFFFF' : '#000000'
-    root.style.setProperty('--lec-on-accent', derived)
+  const defAcc = isDark ? '#7EA8FF' : '#2155C4'
+  const defChip = isDark ? '#E2E5E9' : READER_LIGHT_TEXT
+  const accVal = typeof values.accent === 'string' && parseHex(values.accent) ? values.accent : null
+  const onVal = typeof values['on-accent'] === 'string' && parseHex(values['on-accent']) ? values['on-accent'] : null
+  if (accVal || onVal) {
+    const effAcc = accVal ?? defAcc
+    if (!onVal || contrast(onVal, effAcc) < CUSTOM_TINT_MIN_CONTRAST) {
+      if (accVal) {
+        const derived = contrast('#FFFFFF', effAcc) >= contrast('#000000', effAcc) ? '#FFFFFF' : '#000000'
+        root.style.setProperty('--lec-on-accent', derived)
+      } else {
+        root.style.removeProperty('--lec-on-accent')
+      }
+    }
   }
-  if (typeof values.chip === 'string' && !values['chip-text'] && parseHex(values.chip)) {
-    const derived = contrast('#FFFFFF', values.chip) >= contrast('#000000', values.chip) ? '#FFFFFF' : '#000000'
-    root.style.setProperty('--lec-chip-text', derived)
+  const chipVal = typeof values.chip === 'string' && parseHex(values.chip) ? values.chip : null
+  const chipTextVal = typeof values['chip-text'] === 'string' && parseHex(values['chip-text']) ? values['chip-text'] : null
+  const textVal = typeof values.text === 'string' && parseHex(values.text) ? values.text : null
+  if (chipVal || chipTextVal) {
+    const effChip = chipVal ?? textVal ?? defChip
+    if (!chipTextVal || contrast(chipTextVal, effChip) < CUSTOM_TINT_MIN_CONTRAST) {
+      if (chipVal) {
+        const derived = contrast('#FFFFFF', effChip) >= contrast('#000000', effChip) ? '#FFFFFF' : '#000000'
+        root.style.setProperty('--lec-chip-text', derived)
+      } else {
+        root.style.removeProperty('--lec-chip-text')
+      }
+    }
   }
 }
