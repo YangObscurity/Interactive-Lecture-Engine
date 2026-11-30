@@ -267,6 +267,11 @@ const EXPORT_CSS = `
     break-after: avoid !important;
     page-break-after: avoid !important;
   }
+  .vp-doc table:not(.lec-tb-spec) th,
+  .vp-doc table:not(.lec-tb-spec) td {
+    overflow-wrap: anywhere !important;
+    word-break: normal !important;
+  }
   .vp-doc table:not(.lec-tb-spec) th:first-child,
   .vp-doc table:not(.lec-tb-spec) td:first-child {
     min-width: 5.2em;
@@ -438,13 +443,41 @@ async function pregenerateLecture(browser, { group, lecture, port, types }) {
   if (types.includes('continuous')) {
     const pdfFile = `${lecture}-continuous.pdf`
     const pdfPath = path.join(targetDir, pdfFile)
+    // 覆盖 print.css 默认的 A4 @page 规则，防止 pageRanges:'1' 将长卷截断在第一页
+    await page.evaluate((h) => {
+      let st = document.getElementById('__lec_continuous_page__')
+      if (!st) {
+        st = document.createElement('style')
+        st.id = '__lec_continuous_page__'
+        document.head.appendChild(st)
+      }
+      st.textContent = `
+        @page {
+          size: 1200px ${h}px !important;
+          margin: 0 !important;
+          @top-left { content: none !important; }
+          @top-center { content: none !important; }
+          @top-right { content: none !important; }
+          @bottom-left { content: none !important; }
+          @bottom-center { content: none !important; }
+          @bottom-right { content: none !important; }
+        }
+        @page :left { margin: 0 !important; @top-left { content: none !important; } }
+        @page :right { margin: 0 !important; @top-right { content: none !important; } }
+        @page :first { margin: 0 !important; }
+      `
+    }, dim.height)
     await page.pdf({
       path: pdfPath,
       width: '1200px',
       height: `${dim.height}px`,
+      preferCSSPageSize: true,
       printBackground: true,
       pageRanges: '1',
       margin: { top: '0px', bottom: '0px', left: '0px', right: '0px' },
+    })
+    await page.evaluate(() => {
+      document.getElementById('__lec_continuous_page__')?.remove()
     })
     const sz = fs.statSync(pdfPath).size
     results.continuous = { file: pdfFile, size: sz, mb: (sz / 1024 / 1024).toFixed(2) }

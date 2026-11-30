@@ -951,11 +951,29 @@ export function lectureExportPlugin() {
           const pdfCfg = { ...FALLBACK_CONFIG.pdf, ...(CONFIG.pdf || {}) }
 
           if (requestedType === 'continuous') {
-            // 单页无限长卷：高 = 实测内容高，pageRanges: '1' 强制只出一页（否则末尾出白页）
+            // 单页无限长卷：覆盖 print.css 的默认 A4 @page 规则，防止 pageRanges:'1' 把长卷截断在第 1 页
+            await page.addStyleTag({
+              content: `
+                @page {
+                  size: ${pdfCfg.continuousWidth} ${targetHeight}px !important;
+                  margin: 0 !important;
+                  @top-left { content: none !important; }
+                  @top-center { content: none !important; }
+                  @top-right { content: none !important; }
+                  @bottom-left { content: none !important; }
+                  @bottom-center { content: none !important; }
+                  @bottom-right { content: none !important; }
+                }
+                @page :left { margin: 0 !important; @top-left { content: none !important; } }
+                @page :right { margin: 0 !important; @top-right { content: none !important; } }
+                @page :first { margin: 0 !important; }
+              `,
+            })
             await page.pdf({
               path: targetFilePath,
               width: pdfCfg.continuousWidth,
               height: `${targetHeight}px`,
+              preferCSSPageSize: true,
               printBackground: true,
               pageRanges: '1',
               margin: { top: '0px', bottom: '0px', left: '0px', right: '0px' },
@@ -972,11 +990,13 @@ export function lectureExportPlugin() {
               const clipped = compact.length > 46 ? `${compact.slice(0, 45)}…` : compact
               return clipped.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
             })
+            const a4Format = pdfCfg.a4Format || FALLBACK_CONFIG.pdf.a4Format
+            const m = { ...FALLBACK_CONFIG.pdf.a4Margin, ...(pdfCfg.a4Margin || {}) }
             await page.addStyleTag({
               content: `
                 @page {
-                  size: A4 portrait;
-                  margin: 18mm 14mm 18mm 20mm;
+                  size: ${a4Format} portrait;
+                  margin: ${m.top} ${m.right} ${m.bottom} ${m.left};
                   @top-left { content: ""; }
                   @top-center { content: ""; }
                   @top-right { content: ""; }
@@ -989,8 +1009,8 @@ export function lectureExportPlugin() {
                   }
                 }
                 @page :left {
-                  margin-left: 14mm;
-                  margin-right: 20mm;
+                  margin-left: ${m.right};
+                  margin-right: ${m.left};
                   @top-left {
                     content: "${headerTitle}";
                     font-size: 8.5pt;
@@ -998,8 +1018,8 @@ export function lectureExportPlugin() {
                   }
                 }
                 @page :right {
-                  margin-left: 20mm;
-                  margin-right: 14mm;
+                  margin-left: ${m.left};
+                  margin-right: ${m.right};
                   @top-right {
                     content: "${headerTitle}";
                     font-size: 8.5pt;
@@ -1015,10 +1035,10 @@ export function lectureExportPlugin() {
             })
             await page.pdf({
               path: targetFilePath,
-              format: pdfCfg.a4Format,
+              format: a4Format,
               preferCSSPageSize: true,
               printBackground: true,
-              margin: pdfCfg.a4Margin,
+              margin: m,
             })
           } else {
             return json(400, { ok: false, error: `未知导出类型: ${requestedType}` })
@@ -1192,6 +1212,11 @@ const EXPORT_STYLE = `
     display: table-header-group !important;
     break-after: avoid !important;
     page-break-after: avoid !important;
+  }
+  .vp-doc table:not(.lec-tb-spec) th,
+  .vp-doc table:not(.lec-tb-spec) td {
+    overflow-wrap: anywhere !important;
+    word-break: normal !important;
   }
   .vp-doc table:not(.lec-tb-spec) th:first-child,
   .vp-doc table:not(.lec-tb-spec) td:first-child {

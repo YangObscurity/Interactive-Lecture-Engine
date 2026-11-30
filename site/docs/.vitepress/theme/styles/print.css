@@ -63,6 +63,17 @@
 }
 
 @media print {
+  :root,
+  html,
+  html.dark {
+    --lec-bg: white !important;
+    --lec-surface: color-mix(in srgb, black 3.5%, white) !important;
+    --lec-border: color-mix(in srgb, black 16%, white) !important;
+    --lec-text: color-mix(in srgb, black 90%, white) !important;
+    --lec-text-muted: color-mix(in srgb, black 58%, white) !important;
+    --lec-accent-tint: color-mix(in srgb, var(--lec-accent) 9%, white) !important;
+  }
+
   html,
   body {
     width: 100% !important;
@@ -241,7 +252,7 @@
   .vp-doc table:not(.lec-tb-spec) td {
     padding: 5px 8px !important;
     line-height: 1.55 !important;
-    overflow-wrap: break-word !important;
+    overflow-wrap: anywhere !important;
     word-break: normal !important;
   }
 

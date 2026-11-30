@@ -357,10 +357,16 @@ async function exportA4PdfFallback() {
     resizeWidth: () => 660,
     pageRule: () => {
       const header = getRunningHeaderText()
+      const fmt = LECTURE_EXPORT.pdf.a4Format || 'A4'
+      const m = LECTURE_EXPORT.pdf.a4Margin
+      const mTop = m.top || '18mm'
+      const mBottom = m.bottom || '18mm'
+      const mInner = m.left || '20mm'
+      const mOuter = m.right || '14mm'
       return `
         @page {
-          size: A4 portrait;
-          margin: 18mm 14mm 18mm 20mm;
+          size: ${fmt} portrait;
+          margin: ${mTop} ${mOuter} ${mBottom} ${mInner};
           @top-left { content: ""; }
           @top-center { content: ""; }
           @top-right { content: ""; }
@@ -373,8 +379,8 @@ async function exportA4PdfFallback() {
           }
         }
         @page :left {
-          margin-left: 14mm;
-          margin-right: 20mm;
+          margin-left: ${mOuter};
+          margin-right: ${mInner};
           @top-left {
             content: "${header}";
             font-size: 8.5pt;
@@ -382,8 +388,8 @@ async function exportA4PdfFallback() {
           }
         }
         @page :right {
-          margin-left: 20mm;
-          margin-right: 14mm;
+          margin-left: ${mInner};
+          margin-right: ${mOuter};
           @top-right {
             content: "${header}";
             font-size: 8.5pt;

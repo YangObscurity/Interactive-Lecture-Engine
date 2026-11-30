@@ -48,10 +48,11 @@ test.describe('A4 multi-page binding export (print.css + LectureExportButton)', 
       const wrap = document.createElement('div')
       wrap.id = 'a4-binding-probe'
       const rows = Array.from({ length: 18 }, (_, i) => {
+        const plainLong = i === 0 ? 'W'.repeat(200) : '终端在每一次上行遥测报文中主动回显当前策略版本号，实现隐式状态同步'
         return `<tr>
           <td>状态一致性同步 ${i + 1}</td>
           <td>通过 <code>hono-command: set + {"brightness": 87, "tenant": "DEFAULT_TENANT_LONG_IDENTIFIER"}</code> 执行单次指令回执关联</td>
-          <td>终端在每一次上行遥测报文中主动回显当前策略版本号，实现隐式状态同步</td>
+          <td>${plainLong}</td>
           <td><span class="cite">Lines ${i + 10}, ${i + 20}-${i + 24}, ${i + 30}</span></td>
         </tr>`
       }).join('')
@@ -63,7 +64,7 @@ test.describe('A4 multi-page binding export (print.css + LectureExportButton)', 
           </thead>
           <tbody>${rows}</tbody>
         </table>
-        <p>认证凭据 <code>sensor1@DEFAULT_TENANT:hono-secret-very-long-credential-token</code> 校验后转发 <span class="cite" id="a4-probe-cite">Line 32</span>。</p>
+        <p id="a4-tail-marker">认证凭据 <code>sensor1@DEFAULT_TENANT:hono-secret-very-long-credential-token</code> 校验后转发 <span class="cite" id="a4-probe-cite">Line 32</span>。CONTINUOUS_END_MARKER_44</p>
       `
       doc.appendChild(wrap)
     })
@@ -122,6 +123,7 @@ test.describe('A4 multi-page binding export (print.css + LectureExportButton)', 
     expect(metrics.rowBreakInside).toBe('avoid')
     expect(metrics.firstCellW).toBeGreaterThanOrEqual(60)
     expect(metrics.tableW / metrics.containerW).toBeGreaterThanOrEqual(0.95)
+    expect(metrics.tableW).toBeLessThanOrEqual(metrics.containerW + 1)
     expect(metrics.citeBoxDeco).toBe('clone')
     expect(metrics.codeOverflowWrap).toBe('anywhere')
 
@@ -143,6 +145,54 @@ test.describe('A4 multi-page binding export (print.css + LectureExportButton)', 
     await expect(page.locator('html')).toHaveClass(/reading-mode/)
     await expect(page.locator('html')).toHaveClass(/has-ai-split/)
     await expect(page.locator('html')).toHaveClass(/dark/)
+
+    // Direct Ctrl+P in dark mode + inline dark custom tint must still render dark ink on white paper
+    await page.evaluate(() => {
+      document.documentElement.classList.add('dark')
+      document.documentElement.style.setProperty('--lec-text', '#E2E5E9')
+    })
+    await page.emulateMedia({ media: 'print' })
+    const darkPrintColors = await page.evaluate(() => {
+      const parseRgb = (s: string) => s.match(/\d+/g)?.map(Number) ?? [255, 255, 255]
+      return {
+        bg: getComputedStyle(document.body).backgroundColor,
+        proseRgb: parseRgb(getComputedStyle(document.querySelector('.vp-doc')!).color),
+      }
+    })
+    expect(darkPrintColors.bg).toBe('rgb(255, 255, 255)')
+    expect(Math.max(...darkPrintColors.proseRgb.slice(0, 3))).toBeLessThan(60)
+    await page.emulateMedia({ media: 'screen' })
+    await page.evaluate(() => {
+      document.documentElement.style.removeProperty('--lec-text')
+    })
+
+    // Continuous scroll PDF with explicit @page override must keep full single tall page without A4 page-1 truncation
+    const contHeight = await page.evaluate(() => {
+      document.documentElement.classList.remove('dark', 'reading-mode', 'has-ai-split')
+      document.documentElement.dataset.lecPrint = 'continuous'
+      const h = Math.ceil(Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)) + 80
+      const st = document.createElement('style')
+      st.id = '__lec_cont_test__'
+      st.textContent = `
+        @page { size: 1200px ${h}px !important; margin: 0 !important; @top-left { content: none !important; } @top-center { content: none !important; } @top-right { content: none !important; } @bottom-left { content: none !important; } @bottom-center { content: none !important; } @bottom-right { content: none !important; } }
+        @page :left { margin: 0 !important; }
+        @page :right { margin: 0 !important; }
+      `
+      document.head.appendChild(st)
+      return h
+    })
+    const contPdf = await page.pdf({
+      width: '1200px',
+      height: `${contHeight}px`,
+      preferCSSPageSize: true,
+      printBackground: true,
+      pageRanges: '1',
+      margin: { top: '0px', bottom: '0px', left: '0px', right: '0px' },
+    })
+    const contLatin = contPdf.toString('latin1')
+    expect((contLatin.match(/\/Type\s*\/Page\b/g) || []).length).toBe(1)
+    expect(contPdf.byteLength).toBeGreaterThan(10_000)
+
     expect(pageErrors).toEqual([])
   })
 })
