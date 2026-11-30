@@ -322,6 +322,7 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useData, useRouter } from 'vitepress'
 import { useT } from '../../../i18n/useT.ts'
+import { prefersReducedMotion } from '../../core/motion'
 import { ICONS } from './icons'
 import { companionSessionStore } from './sessionStore'
 import { neonRepository, getAllSessions, type AiSession } from './neonRepository'
@@ -642,7 +643,7 @@ async function handleSelectSession(sess: AiSession): Promise<void> {
             el.textContent?.includes(selectedTextToScroll.slice(0, 30))
           )
           if (targetEl) {
-            targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            targetEl.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' })
             targetEl.classList.add('cite-flash')
             setTimeout(() => targetEl.classList.remove('cite-flash'), 1800)
             return
@@ -650,7 +651,7 @@ async function handleSelectSession(sess: AiSession): Promise<void> {
         }
       }
       // 无选区划词则平滑回到该讲顶部
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
     }, 420)
   }
 }
@@ -821,9 +822,17 @@ defineExpose({
   overflow: hidden;
 }
 
-.drawer-slide-enter-active,
+.drawer-slide-enter-active {
+  transition:
+    transform var(--lec-dur-slow) var(--lec-ease-out),
+    opacity var(--lec-dur-base) var(--lec-ease-out);
+}
+
 .drawer-slide-leave-active {
-  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+  transition:
+    transform var(--lec-dur-base) var(--lec-ease-snap),
+    opacity var(--lec-dur-fast) var(--lec-ease-snap);
+  pointer-events: none;
 }
 
 .drawer-slide-enter-from,
@@ -886,7 +895,9 @@ defineExpose({
   color: var(--lec-text-muted);
   border-radius: var(--lec-radius-1);
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .header-close-btn:hover {
@@ -913,7 +924,11 @@ defineExpose({
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out);
   border: 1px solid transparent;
 }
 
@@ -1072,7 +1087,9 @@ defineExpose({
   border: 1px solid var(--lec-border);
   background-color: var(--lec-bg);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .session-item:hover {
@@ -1151,7 +1168,10 @@ defineExpose({
   color: var(--lec-text-muted);
   border-radius: var(--lec-radius-1);
   cursor: pointer;
-  transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .session-item:hover .session-action-btn,
@@ -1238,7 +1258,7 @@ defineExpose({
 
 .fade-enter-active,
 .fade-leave-active {
-  transition: opacity 0.15s ease;
+  transition: opacity var(--lec-dur-fast) var(--lec-ease-out);
 }
 .fade-enter-from,
 .fade-leave-to {

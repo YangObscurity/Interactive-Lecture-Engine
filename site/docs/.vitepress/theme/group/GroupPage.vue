@@ -21,6 +21,7 @@ import { groupOfDir } from '../progress/types'
 import { showMessageToast } from '../components/ai/toast'
 import { groupResume } from '../reading/readingProgress'
 import { localePrefix, localizedLecture } from '../core/langLinks'
+import { prefersReducedMotion } from '../core/motion'
 import { getRaw } from '../core/storage'
 import { useClickRule } from '../map'
 import { packageName, pad2 } from '../map/atlas/model.ts'
@@ -160,7 +161,7 @@ const inGroup = (id: string): boolean => byId.value.has(id)
 const preIds = computed(() => (lockId.value ? (index.value.rel.pre.get(lockId.value) ?? []).filter(inGroup) : []))
 const postIds = computed(() => (lockId.value ? (index.value.rel.post.get(lockId.value) ?? []).filter(inGroup) : []))
 
-const reducedMotion = (): boolean => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const reducedMotion = (): boolean => prefersReducedMotion()
 
 function open(href: string): void {
   void router.go(withBase(href))
@@ -449,16 +450,18 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <p class="gp-live" role="status" aria-live="polite" data-gp-live>{{ live }}</p>
-      <div v-if="batch" class="gp-batchbar" data-gp-batchbar>
-        <span>{{ t('group.batch.info', { n: selected.size }) }}</span>
-        <span class="acts">
-          <button type="button" data-gp-batch="all" @click="selected = new Set(lectures.map((l) => l.id))">{{ t('group.batch.all') }}</button>
-          <button type="button" data-gp-batch="read" :disabled="selected.size === 0" @click="applyBatch('read')">{{ t('group.panel.markRead') }}</button>
-          <button type="button" data-gp-batch="reading" :disabled="selected.size === 0" @click="applyBatch('reading')">{{ t('group.batch.markReading') }}</button>
-          <button type="button" data-gp-batch="unread" :disabled="selected.size === 0" @click="applyBatch('unread')">{{ t('group.panel.markUnread') }}</button>
-          <button type="button" data-gp-batch="done" @click="setBatch(false)">{{ t('group.batch.done') }}</button>
-        </span>
-      </div>
+      <Transition name="lec-panel-up">
+        <div v-if="batch" class="gp-batchbar" data-gp-batchbar>
+          <span>{{ t('group.batch.info', { n: selected.size }) }}</span>
+          <span class="acts">
+            <button type="button" data-gp-batch="all" @click="selected = new Set(lectures.map((l) => l.id))">{{ t('group.batch.all') }}</button>
+            <button type="button" data-gp-batch="read" :disabled="selected.size === 0" @click="applyBatch('read')">{{ t('group.panel.markRead') }}</button>
+            <button type="button" data-gp-batch="reading" :disabled="selected.size === 0" @click="applyBatch('reading')">{{ t('group.batch.markReading') }}</button>
+            <button type="button" data-gp-batch="unread" :disabled="selected.size === 0" @click="applyBatch('unread')">{{ t('group.panel.markUnread') }}</button>
+            <button type="button" data-gp-batch="done" @click="setBatch(false)">{{ t('group.batch.done') }}</button>
+          </span>
+        </div>
+      </Transition>
       <div class="gp-map-wrap">
         <LaneMap
           ref="laneMap"

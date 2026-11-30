@@ -50,6 +50,7 @@ const marks = computed(() => Array.from(props.ticks).map((c) => (c === 'r' ? 're
   background: var(--lec-surface);
   color: var(--lec-text);
   text-decoration: none;
+  transition: border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 .gcard:hover { border-color: var(--lec-accent); border-left-color: var(--c); }
 .gcard p { margin: 0; }

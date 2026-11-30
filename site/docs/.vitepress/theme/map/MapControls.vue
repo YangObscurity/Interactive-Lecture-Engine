@@ -30,7 +30,13 @@ const { t } = useT()
   border: 1px solid var(--lec-border);
   border-radius: var(--lec-radius-1, 4px);
   cursor: pointer;
+  transition:
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
 }
 .lec-map-controls button:hover { color: var(--lec-accent); border-color: var(--lec-accent); }
+.lec-map-controls button:active { transform: scale(0.96); }
 .lec-map-controls button:focus-visible { outline: 2px solid var(--lec-accent); outline-offset: 1px; }
 </style>

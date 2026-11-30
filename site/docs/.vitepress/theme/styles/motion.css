@@ -1,0 +1,227 @@
+/*
+ * styles/motion.css — unified interactive transition primitives and dual reduced-motion brake.
+ *
+ * Rules:
+ * - Only declared `--lec-*` contract tokens; zero raw colour literals; zero `box-shadow`.
+ * - Animates GPU-composited properties (`transform`, `translate`, `opacity`, `clip-path`).
+ * - Static end-states live in plain styles so reduced-motion keeps every signal intact.
+ */
+
+/* ---------------------------------------------------------------- shared keyframes */
+@keyframes lec-route-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--lec-dist-md));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lec-check-pop {
+  0% {
+    transform: scale(0.84);
+  }
+  60% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes lec-details-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--lec-dist-sm)));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lec-tab-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* SPA route-enter class (added by core/motion.ts only on SPA visits after hydration) */
+.lec-route-enter {
+  animation: lec-route-in var(--lec-dur-base) var(--lec-ease-out) both;
+}
+
+/* ---------------------------------------------------------------- Vue <Transition> primitives */
+
+/* Fade */
+.lec-fade-enter-active {
+  transition: opacity var(--lec-dur-fast) var(--lec-ease-out);
+}
+.lec-fade-leave-active {
+  transition: opacity var(--lec-dur-fast) var(--lec-ease-snap);
+  pointer-events: none;
+}
+.lec-fade-enter-from,
+.lec-fade-leave-to {
+  opacity: 0;
+}
+
+/* Popover / dropdown (e.g. ReaderSettingsPanel) */
+.lec-pop-enter-active {
+  transition:
+    opacity var(--lec-dur-base) var(--lec-ease-out),
+    transform var(--lec-dur-base) var(--lec-ease-out);
+}
+.lec-pop-leave-active {
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-snap),
+    transform var(--lec-dur-fast) var(--lec-ease-snap);
+  pointer-events: none;
+}
+.lec-pop-enter-from,
+.lec-pop-leave-to {
+  opacity: 0;
+  transform: translateY(calc(-1 * var(--lec-dist-sm))) scale(0.985);
+}
+
+/* Course hover menu flyout: uses individual CSS `translate` so inline `transform: translateX(...)`
+   from NavCourseMenu adjustPosition() never collides with enter/leave motion. */
+.lec-cmenu-enter-active {
+  transition:
+    opacity var(--lec-dur-base) var(--lec-ease-out),
+    translate var(--lec-dur-base) var(--lec-ease-out);
+}
+.lec-cmenu-leave-active {
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-snap),
+    translate var(--lec-dur-fast) var(--lec-ease-snap);
+  pointer-events: none;
+}
+.lec-cmenu-enter-from,
+.lec-cmenu-leave-to {
+  opacity: 0;
+  translate: 0 calc(-1 * var(--lec-dist-sm));
+}
+
+/* Modal backdrop + inner dialog (e.g. SearchHost + SearchPanel) */
+.lec-modal-enter-active {
+  transition: opacity var(--lec-dur-base) var(--lec-ease-out);
+}
+.lec-modal-leave-active {
+  transition: opacity var(--lec-dur-fast) var(--lec-ease-snap);
+  pointer-events: none;
+}
+.lec-modal-enter-from,
+.lec-modal-leave-to {
+  opacity: 0;
+}
+.lec-modal-enter-active > * {
+  transition:
+    opacity var(--lec-dur-base) var(--lec-ease-out),
+    transform var(--lec-dur-base) var(--lec-ease-out);
+}
+.lec-modal-leave-active > * {
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-snap),
+    transform var(--lec-dur-fast) var(--lec-ease-snap);
+}
+.lec-modal-enter-from > *,
+.lec-modal-leave-to > * {
+  opacity: 0;
+  transform: translateY(calc(-1 * var(--lec-dist-md))) scale(0.985);
+}
+
+/* Right-side slide panel (e.g. CanvasTracePanel) */
+.lec-panel-right-enter-active {
+  transition:
+    opacity var(--lec-dur-slow) var(--lec-ease-out),
+    transform var(--lec-dur-slow) var(--lec-ease-out);
+}
+.lec-panel-right-leave-active {
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-snap),
+    transform var(--lec-dur-fast) var(--lec-ease-snap);
+  pointer-events: none;
+}
+.lec-panel-right-enter-from,
+.lec-panel-right-leave-to {
+  opacity: 0;
+  transform: translateX(var(--lec-dist-lg));
+}
+
+/* Bottom slide-up bar (e.g. group batchbar / floating status) */
+.lec-panel-up-enter-active {
+  transition:
+    opacity var(--lec-dur-base) var(--lec-ease-out),
+    transform var(--lec-dur-base) var(--lec-ease-out);
+}
+.lec-panel-up-leave-active {
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-snap),
+    transform var(--lec-dur-fast) var(--lec-ease-snap);
+  pointer-events: none;
+}
+.lec-panel-up-enter-from,
+.lec-panel-up-leave-to {
+  opacity: 0;
+  transform: translateY(var(--lec-dist-md));
+}
+
+/* ---------------------------------------------------------------- scoped shell theme-switch */
+/* Applied briefly by core/motion.ts on explicit theme/dark-mode switch; never uses `*`. */
+html.lec-theme-switching body,
+html.lec-theme-switching .VPNavBar,
+html.lec-theme-switching .VPSidebar,
+html.lec-theme-switching .VPDoc,
+html.lec-theme-switching .lec-map-stage,
+html.lec-theme-switching .db-shell {
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-in-out),
+    color var(--lec-dur-fast) var(--lec-ease-in-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-in-out);
+}
+
+/* ---------------------------------------------------------------- dual reduced-motion brake */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  ::view-transition-group(*) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+  }
+}
+
+html[data-lec-motion='reduced'],
+html[data-lec-motion='reduced'] *,
+html[data-lec-motion='reduced'] *::before,
+html[data-lec-motion='reduced'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+
+html[data-lec-motion='reduced']::view-transition-old(*),
+html[data-lec-motion='reduced']::view-transition-new(*),
+html[data-lec-motion='reduced']::view-transition-group(*) {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+}

@@ -15,6 +15,7 @@ import type PhotoSwipe from 'photoswipe'
 import type { PhotoSwipeOptions, SlideData } from 'photoswipe'
 import { currentLang, translate } from '../../i18n/index.ts'
 import type { MessageKey } from '../../i18n/index.ts'
+import { prefersReducedMotion, readMotionMs } from '../core/motion'
 import { chartBody, fitInlineSvg, svgNaturalSize } from './dom'
 import { figExtras } from './state'
 import type { EChartsInstanceLike } from './state'
@@ -70,6 +71,7 @@ interface ActiveViewer {
   listeners: AbortController
   mountedChart: MountedCanvasState | null
   barEl: HTMLElement | null
+  closeRequested: boolean
 }
 
 let active: ActiveViewer | null = null
@@ -665,11 +667,17 @@ function mountVectorFigureIntoSlide(viewer: ActiveViewer, slideIndex: number, co
 
 export function closeModal(): void {
   openSeq++
-  if (typeof document !== 'undefined') {
-    document.documentElement.classList.remove('chart-modal-open')
-  }
   const cur = active
-  if (!cur) return
+  if (!cur) {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.remove('chart-modal-open')
+    }
+    return
+  }
+  cur.closeRequested = true
+  if (cur.pswp.opener && !cur.pswp.opener.isOpen) {
+    return
+  }
   try {
     cur.pswp.close()
   } catch {
@@ -678,16 +686,19 @@ export function closeModal(): void {
 }
 
 function cleanupViewer(viewer: ActiveViewer): void {
-  if (active === viewer) active = null
+  const isCurrent = active === viewer
+  if (isCurrent) active = null
   unmountActiveChart(viewer)
   viewer.listeners.abort()
-  document.documentElement.classList.remove('chart-modal-open')
-  const opener = viewer.opener
-  if (opener && opener.isConnected && typeof opener.focus === 'function') {
-    try {
-      opener.focus({ preventScroll: true })
-    } catch {
-      /* ignore */
+  if (!active) {
+    document.documentElement.classList.remove('chart-modal-open')
+    const opener = viewer.opener
+    if (opener && opener.isConnected && typeof opener.focus === 'function') {
+      try {
+        opener.focus({ preventScroll: true })
+      } catch {
+        /* ignore */
+      }
     }
   }
 }
@@ -831,7 +842,22 @@ export function openUnifiedViewer(
   explicitStartIndex = 0,
 ): void {
   if (typeof document === 'undefined') return
-  if (active) closeModal()
+  if (active) {
+    const prev = active
+    const prevEl = prev.pswp.element
+    active = null
+    prev.opener = null
+    prev.listeners.abort()
+    unmountActiveChart(prev)
+    ;(prev.pswp as unknown as { isDestroying?: boolean }).isDestroying = true
+    try {
+      prev.pswp.destroy()
+    } catch {
+      /* ignore */
+    }
+    prevEl?.remove()
+    document.documentElement.classList.remove('chart-modal-open')
+  }
   const seq = ++openSeq
 
   let slides: ViewerSlide[]
@@ -918,7 +944,9 @@ function startViewer(
     bgClickAction: 'close',
     imageClickAction: 'zoom',
     tapAction: 'close',
-    showHideAnimationType: 'none',
+    showHideAnimationType: prefersReducedMotion() ? 'none' : 'fade',
+    showAnimationDuration: readMotionMs('--lec-dur-base', 200),
+    hideAnimationDuration: readMotionMs('--lec-dur-fast', 140),
     maxZoomLevel: 8,
     paddingFn: (_viewportSize, itemData) =>
       (itemData as InternalSlideData).isCanvas
@@ -935,6 +963,7 @@ function startViewer(
     listeners,
     mountedChart: null,
     barEl: null,
+    closeRequested: false,
   }
   active = viewer
 
@@ -990,11 +1019,11 @@ function startViewer(
     if (!slide) return
     const center = { x: pswp.viewportSize.x / 2, y: pswp.viewportSize.y / 2 }
     if (mode === 'reset') {
-      slide.zoomTo(slide.zoomLevels.fit, center, 150)
+      slide.zoomTo(slide.zoomLevels.fit, center, readMotionMs('--lec-dur-fast', 150))
     } else {
       const factor = mode === 'in' ? 1.3 : 1 / 1.3
       const next = Math.max(slide.zoomLevels.min, Math.min(slide.zoomLevels.max, slide.currZoomLevel * factor))
-      slide.zoomTo(next, center, 120)
+      slide.zoomTo(next, center, readMotionMs('--lec-dur-fast', 120))
     }
   }
 
@@ -1178,14 +1207,35 @@ function startViewer(
     }
   })
 
-  pswp.on('close', () => {
-    unmountActiveChart(viewer)
-    document.documentElement.classList.remove('chart-modal-open')
+  pswp.on('openingAnimationEnd', () => {
+    if (viewer.closeRequested && active === viewer) {
+      queueMicrotask(() => {
+        if (active !== viewer) return
+        try {
+          pswp.close()
+        } catch {
+          cleanupViewer(viewer)
+        }
+      })
+    }
   })
 
   pswp.on('destroy', () => {
     cleanupViewer(viewer)
   })
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener(
+      'keydown',
+      (ke) => {
+        if (ke.key === 'Escape' && active === viewer && pswp.opener && !pswp.opener.isOpen) {
+          ke.preventDefault()
+          closeModal()
+        }
+      },
+      { signal: listeners.signal },
+    )
+  }
 
   if (typeof window !== 'undefined') {
     const closeOnNavigation = () => closeModal()

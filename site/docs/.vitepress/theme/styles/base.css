@@ -132,12 +132,19 @@
   cursor: pointer;
   padding: 4px 8px;
   border-radius: var(--lec-radius-1);
-  transition: color 0.15s ease, background 0.15s ease;
+  transition:
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
 }
 .vp-doc .code-head button:hover,
 .code-head button:hover {
   color: var(--lec-accent);
   background: var(--lec-accent-tint);
+}
+.vp-doc .code-head button:active,
+.code-head button:active {
+  transform: scale(0.96);
 }
 .vp-doc .code-head button:focus-visible,
 .code-head button:focus-visible {
@@ -148,6 +155,7 @@
 .code-head button.copied {
   color: var(--lec-done-text);
   background: transparent;
+  animation: lec-check-pop var(--lec-dur-base) var(--lec-ease-spring);
 }
 .vp-doc .code-head button.copy-failed,
 .code-head button.copy-failed {
@@ -172,6 +180,14 @@
 .vp-doc .vp-code-group div[class*='language-']:not(.active) {
   display: none;
 }
+.vp-doc .vp-code-group div[class*='language-'].active {
+  animation: lec-tab-in var(--lec-dur-fast) var(--lec-ease-out);
+}
+.vp-doc .vp-code-group .tabs label {
+  transition:
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out);
+}
 
 /* ---------------------------------------------------------------- cite (spec board §09) */
 .vp-doc .cite {
@@ -185,6 +201,10 @@
   padding: 1px 5px;
   white-space: nowrap;
   vertical-align: 1px;
+  transition:
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 .vp-doc .cite:hover {
   color: var(--lec-accent);
@@ -245,6 +265,9 @@
   border-left: 3px solid var(--lec-accent);
   border-radius: var(--lec-radius-2);
   background: var(--lec-surface);
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 .vp-doc details.details summary {
   font-family: var(--lec-font-heading);
@@ -252,11 +275,18 @@
   font-weight: 500;
   line-height: 1.5;
   color: var(--lec-accent);
+  transition: color var(--lec-dur-fast) var(--lec-ease-out);
+}
+.vp-doc details.details summary::marker {
+  transition: color var(--lec-dur-fast) var(--lec-ease-out);
 }
 .vp-doc details.details > :not(summary) {
   font-size: var(--lec-prose-size);
   line-height: var(--lec-prose-line-height);
   color: var(--lec-text);
+}
+.vp-doc details.details[open] > :not(summary) {
+  animation: lec-details-in var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 /* ---------------------------------------------------------------- notes (spec board §11) */
@@ -329,7 +359,10 @@ figure.lec-fig .chart-enlarge {
   color: var(--lec-text-muted);
   cursor: pointer;
   opacity: 0;
-  transition: opacity 0.15s;
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 figure.chart:hover .chart-enlarge,
 figure.chart .chart-enlarge:focus-visible,
@@ -410,6 +443,17 @@ figure.chart .chart-body svg tspan::selection,
 }
 .VPSidebarItem.is-active > .item .link > .text {
   font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- outline (TOC) */
+.VPDocAsideOutline .outline-marker {
+  transition:
+    top var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out);
+}
+.VPDocAsideOutline .outline-link {
+  transition: color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 /* ---------------------------------------------------------------- page scrollbar (WP-F1)
@@ -596,6 +640,9 @@ html[data-lec-theme='datasheet'] .vp-doc a.lec-xref {
   text-decoration: none;
   padding: 0 3px;
   border-radius: var(--lec-radius-1);
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out);
 }
 .vp-doc a.lec-fig-backlink:hover {
   background: var(--lec-accent-tint);
@@ -630,6 +677,10 @@ figure.lec-fig.lec-fig--highlight {
   background: var(--lec-surface);
   color: var(--lec-text);
   pointer-events: none;
+  animation: lec-details-in var(--lec-dur-fast) var(--lec-ease-out);
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-fast) var(--lec-ease-out);
 }
 .lec-xref-peek__thumb {
   width: 100%;
@@ -687,10 +738,18 @@ html.dark .lec-xref-peek__thumb {
   /* S6Y F1: spec board 07.1 .backbtn (3px 10px, line normal -> 24px); VitePress buttons inherit 24px */
   line-height: normal;
   cursor: pointer;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
 }
 .lec-xref-backbtn:hover {
   background: var(--lec-accent);
   color: var(--lec-on-accent);
+}
+.lec-xref-backbtn:active {
+  transform: scale(0.97);
 }
 
 /* Unified PhotoSwipe v5 viewer skin overrides via --lec-* tokens */
@@ -733,6 +792,11 @@ html.dark .lec-xref-peek__thumb {
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
 }
 .pswp.chart-modal .chart-modal__orig[hidden] {
   display: none;
@@ -740,15 +804,27 @@ html.dark .lec-xref-peek__thumb {
 .pswp.chart-modal .chart-modal__orig:hover {
   border-color: var(--lec-accent);
 }
+.pswp.chart-modal .chart-modal__orig:active {
+  transform: scale(0.97);
+}
 .pswp.chart-modal .chart-modal__ops button {
   border-radius: var(--lec-radius-1);
   border-color: var(--lec-border);
   background: var(--lec-bg);
   color: var(--lec-text-muted);
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
 }
 .pswp.chart-modal .chart-modal__ops button:hover:not(:disabled) {
   color: var(--lec-accent);
   border-color: var(--lec-accent);
+}
+.pswp.chart-modal .chart-modal__ops button:active:not(:disabled) {
+  transform: scale(0.95);
 }
 .pswp.chart-modal .chart-modal__ops button:disabled {
   opacity: 0.4;

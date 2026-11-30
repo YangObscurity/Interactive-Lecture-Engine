@@ -46,6 +46,7 @@ const isMounted = ref(false)
 const targetMount = ref<HTMLElement | null>(null)
 const syncState = ref<SyncState>('idle')
 const syncErrorDetail = ref<string | null>(null)
+const justCompleted = ref(false)
 
 let unsubscribeNotion: (() => void) | null = null
 
@@ -162,8 +163,10 @@ function resolveMountAnchor(): void {
 
 function setStatus(newStatus: ProgressStatus): void {
   if (!isLecture.value) return
+  const prev = status.value
   const info = lectureInfo.value
   progress.set(info.lectureId, newStatus, { groupId: info.groupDir || info.groupId })
+  justCompleted.value = prev !== 'completed' && newStatus === 'completed'
   showStatusToast(info.lectureId.toUpperCase(), toLegacyStatus(newStatus))
 }
 
@@ -184,6 +187,7 @@ function handleRetrySync(): void {
 watch(
   () => route.path,
   () => {
+    justCompleted.value = false
     if (isMounted.value) {
       nextTick(() => {
         resolveMountAnchor()
@@ -230,7 +234,12 @@ onUnmounted(() => {
             @keydown.enter.prevent="cycleStatus"
             @keydown.space.prevent="cycleStatus"
           >
-            <span class="lpc-icon" v-html="statusIcon"></span>
+            <span
+              class="lpc-icon"
+              :class="{ 'is-popping': justCompleted }"
+              @animationend="justCompleted = false"
+              v-html="statusIcon"
+            ></span>
             <div class="lpc-meta">
               <div class="lpc-status-line">
                 <span class="lpc-status-label">{{ statusLabel }}</span>
@@ -352,7 +361,10 @@ onUnmounted(() => {
   border-radius: var(--lec-radius-2);
   border: 1px solid var(--lec-border);
   background: var(--lec-surface);
-  transition: all 0.25s ease;
+  transition:
+    border-color var(--lec-dur-base) var(--lec-ease-out),
+    background-color var(--lec-dur-base) var(--lec-ease-out),
+    color var(--lec-dur-base) var(--lec-ease-out);
 }
 
 .lec-progress-card[data-state="not_started"] {
@@ -385,7 +397,7 @@ onUnmounted(() => {
   user-select: none;
   padding: 4px 6px;
   border-radius: var(--lec-radius-1);
-  transition: background-color 0.15s ease;
+  transition: background-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .lpc-indicator:hover {
@@ -402,7 +414,15 @@ onUnmounted(() => {
   background: var(--lec-bg);
   border: 1px solid var(--lec-border);
   flex-shrink: 0;
-  transition: all 0.2s ease;
+  transition:
+    border-color var(--lec-dur-base) var(--lec-ease-out),
+    background-color var(--lec-dur-base) var(--lec-ease-out),
+    color var(--lec-dur-base) var(--lec-ease-out),
+    transform var(--lec-dur-base) var(--lec-ease-spring);
+}
+
+.lpc-icon.is-popping {
+  animation: lec-check-pop var(--lec-dur-deliberate) var(--lec-ease-spring);
 }
 
 .lec-progress-card[data-state="not_started"] .lpc-icon {
@@ -506,11 +526,19 @@ onUnmounted(() => {
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .lpc-seg-btn:hover {
   color: var(--lec-text);
+}
+
+.lpc-seg-btn:active {
+  transform: scale(0.97);
 }
 
 .lpc-seg-btn.active {
@@ -536,13 +564,21 @@ onUnmounted(() => {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .lpc-primary-btn:hover {
   background: var(--lec-accent);
   color: var(--lec-on-accent);
   border-color: var(--lec-accent);
+}
+
+.lpc-primary-btn:active {
+  transform: scale(0.97);
 }
 
 .lpc-btn-icon {
@@ -604,6 +640,11 @@ onUnmounted(() => {
   padding: 2px 8px;
   font-size: 11px;
   cursor: pointer;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .lpc-node-ref code {

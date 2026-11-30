@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useT } from '../../../i18n/useT.ts'
+import { prefersReducedMotion } from '../../core/motion'
 import { ICONS } from './icons'
 import { aiState } from './aiState'
 import { BYOK_CHANGED_EVENT, extractEndpointHost, readByokConfig } from './byokClient'
@@ -167,7 +168,7 @@ function scrollToBottom(smooth = true) {
 
   el.scrollTo({
     top: el.scrollHeight,
-    behavior: smooth ? 'smooth' : 'auto'
+    behavior: smooth && !prefersReducedMotion() ? 'smooth' : 'auto'
   })
 }
 
@@ -616,6 +617,9 @@ onUnmounted(() => {
   color: var(--lec-text);
   font-size: 12px;
   cursor: pointer;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out);
 }
 .ai-retry-btn:hover:not(:disabled) {
   border-color: var(--lec-accent);
@@ -639,7 +643,10 @@ onUnmounted(() => {
   border: 1px solid transparent;
   color: var(--lec-text-muted);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .header-action-btn:hover {
@@ -919,7 +926,9 @@ onUnmounted(() => {
   min-height: 20px;
   font-size: var(--ai-chat-font-size, 13.5px);
   line-height: var(--ai-chat-line-height, 1.65);
-  transition: font-size 0.28s ease, line-height 0.28s ease;
+  transition:
+    font-size var(--lec-dur-slow) var(--lec-ease-in-out),
+    line-height var(--lec-dur-slow) var(--lec-ease-in-out);
 }
 
 .ai-msg-error-alert {
@@ -995,7 +1004,10 @@ onUnmounted(() => {
   font-size: 11px;
   color: var(--lec-text-muted);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .msg-tool-btn:hover {
@@ -1023,7 +1035,10 @@ onUnmounted(() => {
   border: 1px solid var(--lec-border);
   color: var(--lec-text-muted);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-out);
   z-index: 10;
 }
 

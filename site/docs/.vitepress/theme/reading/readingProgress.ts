@@ -27,6 +27,7 @@ import { getJson, setJson, remove } from '../core/storage'
 import { CHARTS_SETTLED_EVENT, type ChartsSettledDetail } from '../core/lifecycle'
 import { registerDebugPanel } from '../debug/registry'
 import { currentLang, translate } from '../../i18n/index.ts'
+import { readMotionMs } from '../core/motion'
 import { hasPendingConceptReturn } from './concepts'
 
 export type ReadEntry = {
@@ -118,9 +119,11 @@ function maxScroll(): number {
   return Math.max(1, document.documentElement.scrollHeight - window.innerHeight)
 }
 
-// hint toast timing: fade in → short hold → fade out, whole thing < 2 s
+// hint toast timing: fade in (--lec-dur-base) → short hold (1100 ms) → fade out (--lec-dur-base) + 60 ms margin (< 2 s total).
+// Strictly paired with `#lecture-resume-hint` transition in `theme/custom.css` (`--lec-dur-base`);
+// changing the token here requires updating `custom.css` to match.
 const HINT_HOLD = 1100
-const HINT_OUT = 240
+const HINT_OUT_FALLBACK = 220
 
 /** Live per-visit bindings — debug / e2e hook for "no duplicate listeners". */
 let activeBindings = 0
@@ -296,7 +299,8 @@ function showRestoreHint(pct: number, signal: AbortSignal, onTop: () => void) {
   const dismiss = () => {
     stop()
     el.classList.remove('is-in') // back to base state = fade out
-    killTimer = window.setTimeout(() => el.remove(), HINT_OUT + 60)
+    const outMs = readMotionMs('--lec-dur-base', HINT_OUT_FALLBACK)
+    killTimer = window.setTimeout(() => el.remove(), outMs + 60)
   }
   const schedule = () => {
     stop()

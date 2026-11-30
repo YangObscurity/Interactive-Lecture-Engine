@@ -118,6 +118,7 @@ const geo = computed(() => {
   background: var(--lec-surface);
   color: var(--lec-text);
   text-decoration: none;
+  transition: border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 .dcard:hover { border-color: var(--lec-accent); border-top-color: var(--lec-text); }
 .dcard p { margin: 0; }

@@ -27,7 +27,7 @@ const RT: ThemeRuntime = {
     { id: 'reader', label: '阅读', tints: ['sepia', 'green'] },
   ],
 }
-const ATTRS = ['data-lec-theme', 'data-lec-tint', 'data-lec-size', 'data-lec-font'] as const
+const ATTRS = ['data-lec-theme', 'data-lec-tint', 'data-lec-size', 'data-lec-font', 'data-lec-motion'] as const
 
 function clearAttrs() {
   for (const a of ATTRS) document.documentElement.removeAttribute(a)
@@ -64,6 +64,9 @@ describe('reader prefs: head script ≡ applyPrefs', () => {
     ['size as string', JSON.stringify({ fontSize: '18' })],
     ['dark tint is VP appearance, not an attribute', JSON.stringify({ theme: 'reader', tint: 'dark' })],
     ['bad font', JSON.stringify({ bodyFont: 'comic' })],
+    ['reduced motion enabled', JSON.stringify({ theme: 'reader', reducedMotion: true })],
+    ['reduced motion false ignored', JSON.stringify({ theme: 'reader', reducedMotion: false })],
+    ['reduced motion string ignored', JSON.stringify({ reducedMotion: 'reduced' })],
     ['injection attempt', JSON.stringify({ theme: 'reader"><script>', tint: 'x" onload="y', bodyFont: 'sans' })],
     ['__proto__ theme', JSON.stringify({ theme: '__proto__' })],
     ['not JSON', '{oops'],
@@ -79,12 +82,13 @@ describe('reader prefs: head script ≡ applyPrefs', () => {
   })
 
   it('expected attributes for a full reader preference', () => {
-    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ theme: 'reader', tint: 'green', fontSize: 20, bodyFont: 'sans' }))
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ theme: 'reader', tint: 'green', fontSize: 20, bodyFont: 'sans', reducedMotion: true }))
     expect(runHeadScript()).toEqual({
       'data-lec-theme': 'reader',
       'data-lec-tint': 'green',
       'data-lec-size': '20',
       'data-lec-font': 'sans',
+      'data-lec-motion': 'reduced',
     })
   })
 
@@ -92,7 +96,13 @@ describe('reader prefs: head script ≡ applyPrefs', () => {
     const orig = Object.getOwnPropertyDescriptor(window, 'localStorage')
     Object.defineProperty(window, 'localStorage', { configurable: true, get: () => { throw new Error('denied') } })
     try {
-      expect(runHeadScript()).toEqual({ 'data-lec-theme': 'datasheet', 'data-lec-tint': null, 'data-lec-size': null, 'data-lec-font': null })
+      expect(runHeadScript()).toEqual({
+        'data-lec-theme': 'datasheet',
+        'data-lec-tint': null,
+        'data-lec-size': null,
+        'data-lec-font': null,
+        'data-lec-motion': null,
+      })
       expect(readPrefs()).toEqual({})
       expect(() => writePrefs({ theme: 'reader' })).not.toThrow()
     } finally {

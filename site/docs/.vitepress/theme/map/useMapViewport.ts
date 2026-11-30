@@ -30,7 +30,7 @@ export interface UseMapViewport {
   touched: Readonly<Ref<boolean>>
   /** The view is moving right now (a drag, a wheel gesture or an animation). */
   moving: Readonly<Ref<boolean>>
-  fit(): void
+  fit(opts?: { animate?: boolean }): void
   zoomBy(factor: number): void
   zoomAt(factor: number, cx: number, cy: number): void
   panBy(dx: number, dy: number): void
@@ -81,7 +81,7 @@ export function useMapViewport(options: UseMapViewportOptions): UseMapViewport {
     active,
     touched,
     moving,
-    fit: () => viewport.value?.fit(),
+    fit: (opts) => viewport.value?.fit(opts),
     zoomBy: (f) => viewport.value?.zoomBy(f),
     zoomAt: (f, cx, cy) => viewport.value?.zoomAt(f, cx, cy),
     panBy: (dx, dy) => viewport.value?.panBy(dx, dy),

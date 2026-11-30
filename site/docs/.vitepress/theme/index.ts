@@ -11,12 +11,14 @@ import './styles/base.css'
 import './styles/scrollbars.css'
 import './styles/print.css'
 import './styles/concepts.css'
+import './styles/motion.css'
 // compiled --lec-* tokens + fonts and theme.css of the enabled theme packs (plugins/lectureThemePlugin.mts)
 import { THEME_RUNTIME } from 'virtual:lecture-theme'
 import { COMPANION_PROMPTS } from 'virtual:lecture-prompts'
 import { configureCompanionPrompts } from '../prompts/store.ts'
 import { chartsFeature, chartsAppFeature } from './charts/index'
 import { createLifecycle } from './core/lifecycle'
+import { routeTransitionFeature, triggerThemeSwitchTransition } from './core/motion'
 import { beginBodyHydration, endBodyHydration, waitForBodyHydration } from './core/bodyHydration'
 import { readingModeFeature, readingProgressFeature, citesFeature, mathCopyFeature, codeHeaderFeature, codeCopyFeature, figureXrefsFeature, conceptsFeature } from './reading'
 import { configureConceptsRuntime } from './reading/concepts'
@@ -153,7 +155,7 @@ export default {
       if (l && l !== getRootLang()) setReaderLang(l)
     }
     const lc = createLifecycle(
-      [readingModeFeature, readingProgressFeature, chartsFeature, quizFeature, figureXrefsFeature, conceptsFeature, codeHeaderFeature],
+      [readingModeFeature, readingProgressFeature, chartsFeature, quizFeature, figureXrefsFeature, conceptsFeature, codeHeaderFeature, routeTransitionFeature],
       [citesFeature, mathCopyFeature, codeCopyFeature, chartsAppFeature]
     )
     const unregister = registerDebugPanel('lifecycle', {
@@ -225,6 +227,9 @@ export default {
       document.documentElement.setAttribute('data-hydrated', '1')
     })
     watch(pageLang, rememberPageLang)
+    watch(isDark, () => {
+      if (initialHydrationPassed) triggerThemeSwitchTransition()
+    })
     watch(
       () => (import.meta.env.DEV ? [route.path, route.data] : route.path),
       () => void lc.enter(route.path),

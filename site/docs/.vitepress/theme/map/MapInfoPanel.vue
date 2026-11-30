@@ -45,7 +45,9 @@ defineProps<{ content: MapInfoContent | null; open: boolean }>()
   pointer-events: none;
   opacity: 0;
   visibility: hidden;
-  transition: opacity 0.15s, visibility 0.15s;
+  transition:
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    visibility var(--lec-dur-fast) var(--lec-ease-out);
 }
 .lec-map-info.lec-map-info-on { opacity: 1; visibility: visible; }
 .lec-map-info b { display: block; margin-bottom: 2px; }

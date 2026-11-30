@@ -38,6 +38,7 @@ import {
 import type { Box, Insets, Size, Transform } from './geometry'
 import { MOVING_CLASS } from './labels'
 import type { LabelView } from './labels'
+import { prefersReducedMotion, readMotionMs, readRawMotionMs } from '../core/motion'
 
 export interface MapViewportOptions {
   stage: HTMLElement
@@ -221,11 +222,25 @@ export class MapViewport {
     this.commit()
   }
 
-  /** Show the whole content (instant). Not a user movement: the hint stays. */
-  fit(): void {
-    this.cancelAnimation()
+  private motionMs(token: string, fallbackMs: number): number {
+    const root = this.stage.ownerDocument.documentElement
+    if (this.opts.reducedMotion) {
+      return this.opts.reducedMotion() ? 0 : readRawMotionMs(token, fallbackMs, root)
+    }
+    return readMotionMs(token, fallbackMs, root)
+  }
+
+  /** Show the whole content. Default is instant (`fitOnMount`, resize, Reset); pass `{ animate: true }` for opt-in animated fit. */
+  fit(options?: { animate?: boolean }): void {
     const stageSize = this.size()
-    this.T = fitTransform(this.opts.content(), stageSize, this.insets().top)
+    const target = fitTransform(this.opts.content(), stageSize, this.insets().top)
+    if (options?.animate === true) {
+      const ms = this.motionMs('--lec-dur-deliberate', 340)
+      this.animateTo(target, ms)
+      return
+    }
+    this.cancelAnimation()
+    this.T = target
     this.commit(stageSize)
   }
 
@@ -253,21 +268,23 @@ export class MapViewport {
   /** Centre the canvas point (cx, cy) at `ladder(max(scale, 0.7))`, animated. */
   panTo(cx: number, cy: number): void {
     this.touch()
-    this.animateTo(panToTarget(this.T, cx, cy, this.size()), PAN_MS)
+    const ms = this.motionMs('--lec-dur-deliberate', PAN_MS)
+    this.animateTo(panToTarget(this.T, cx, cy, this.size()), ms)
   }
 
   /** Show a canvas box completely, clear of the HUD (and of the side panel when `panelOpen`), animated. */
   zoomToBox(box: Box, options: { panelOpen?: boolean } = {}): void {
     this.touch()
-    this.animateTo(boxTransform(box, this.size(), this.insets(options.panelOpen === true)), ZOOM_BOX_MS)
+    const ms = this.motionMs('--lec-dur-deliberate', ZOOM_BOX_MS)
+    this.animateTo(boxTransform(box, this.size(), this.insets(options.panelOpen === true)), ms)
   }
 
   /** Move to `target`; the animation (or the jump, with reduced motion) ends on `target.k` and commits. */
   animateTo(target: Transform, ms: number): void {
     const id = ++this.animId
     this.zoomAnchor = target.k
-    const reduce = (this.opts.reducedMotion ?? ((): boolean => this.stage.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true))()
-    if (reduce) {
+    const reduce = (this.opts.reducedMotion ?? ((): boolean => prefersReducedMotion(this.stage.ownerDocument.defaultView)))()
+    if (reduce || ms <= 0) {
       this.T = { ...target }
       this.commit()
       return

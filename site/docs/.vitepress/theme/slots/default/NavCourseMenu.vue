@@ -26,6 +26,14 @@ function setLectureRef(index: number, el: unknown): void {
   else lectureRefs.value.delete(index)
 }
 
+function onOverlayBeforeEnter(el: Element): void {
+  el.removeAttribute('inert')
+}
+
+function onOverlayBeforeLeave(el: Element): void {
+  el.setAttribute('inert', '')
+}
+
 function adjustPosition(): void {
   const panel = dialogRef.value
   if (!panel) return
@@ -103,15 +111,20 @@ watch(
         </svg>
       </button>
 
-      <div
-        v-if="isOpen"
-        ref="dialogRef"
-        class="cm"
-        role="dialog"
-        aria-modal="true"
-        :aria-label="labels.dialogLabel"
-        @keydown="onKeyDown"
+      <Transition
+        name="lec-cmenu"
+        @before-enter="onOverlayBeforeEnter"
+        @before-leave="onOverlayBeforeLeave"
       >
+        <div
+          v-if="isOpen"
+          ref="dialogRef"
+          class="cm"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="labels.dialogLabel"
+          @keydown="onKeyDown"
+        >
         <ul class="cm-groups" :aria-label="labels.groups">
           <li v-for="g in groups" :key="g.id">
             <a
@@ -175,6 +188,7 @@ watch(
           <kbd>Esc</kbd> {{ labels.hintClose }}
         </div>
       </div>
+      </Transition>
     </template>
 
     <!-- Mobile collapsible drawer list -->
@@ -207,32 +221,38 @@ watch(
             </button>
           </div>
 
-          <div v-if="expandedGroupIds.includes(g.id)" class="cm-mob-body">
-            <div class="cm-mob-group-entry">
-              <a :href="g.href" class="cm-mob-group-link" @click="onOpenGroup(g, $event)">
-                {{ labels.enterGroup }} →
-              </a>
-            </div>
-            <ol class="cm-mob-lectures" :aria-label="g.title">
-              <li v-for="l in g.lectures" :key="l.id">
-                <a
-                  :href="l.href"
-                  :aria-current="l.isCurrent ? 'page' : undefined"
-                  :aria-label="l.ariaLabel"
-                  @click="onOpenLecture(l, $event)"
-                >
-                  <i
-                    class="mk"
-                    :class="l.status === 'unread' ? '' : l.status"
-                    :data-status="l.status"
-                    aria-hidden="true"
-                  />
-                  <span class="no">{{ l.no }}</span>
-                  <span class="t">{{ l.title }}</span>
+          <Transition
+            name="lec-fade"
+            @before-enter="onOverlayBeforeEnter"
+            @before-leave="onOverlayBeforeLeave"
+          >
+            <div v-if="expandedGroupIds.includes(g.id)" class="cm-mob-body">
+              <div class="cm-mob-group-entry">
+                <a :href="g.href" class="cm-mob-group-link" @click="onOpenGroup(g, $event)">
+                  {{ labels.enterGroup }} →
                 </a>
-              </li>
-            </ol>
-          </div>
+              </div>
+              <ol class="cm-mob-lectures" :aria-label="g.title">
+                <li v-for="l in g.lectures" :key="l.id">
+                  <a
+                    :href="l.href"
+                    :aria-current="l.isCurrent ? 'page' : undefined"
+                    :aria-label="l.ariaLabel"
+                    @click="onOpenLecture(l, $event)"
+                  >
+                    <i
+                      class="mk"
+                      :class="l.status === 'unread' ? '' : l.status"
+                      :data-status="l.status"
+                      aria-hidden="true"
+                    />
+                    <span class="no">{{ l.no }}</span>
+                    <span class="t">{{ l.title }}</span>
+                  </a>
+                </li>
+              </ol>
+            </div>
+          </Transition>
         </div>
       </div>
     </template>
@@ -266,7 +286,7 @@ watch(
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: color 0.25s, border-color 0.25s;
+  transition: color var(--lec-dur-fast) var(--lec-ease-out), border-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .cm-trigger:hover,
@@ -278,7 +298,7 @@ watch(
 
 .cm-trigger-icon {
   flex: none;
-  transition: transform 0.2s;
+  transition: transform var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .cm-trigger[aria-expanded='true'] .cm-trigger-icon {
@@ -330,6 +350,7 @@ watch(
   color: var(--lec-text);
   text-decoration: none;
   border-left: 3px solid var(--c);
+  transition: background-color var(--lec-dur-instant) var(--lec-ease-out), color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .cm-groups a b {
@@ -443,6 +464,7 @@ watch(
   color: var(--lec-text-muted);
   text-decoration: none;
   line-height: 1.45;
+  transition: background-color var(--lec-dur-instant) var(--lec-ease-out), color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .cm-lec li a .no {
@@ -598,7 +620,7 @@ watch(
 
 .cm-mob-arrow {
   flex: none;
-  transition: transform 0.2s;
+  transition: transform var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .cm-mob-group.is-open .cm-mob-arrow {
@@ -638,6 +660,7 @@ watch(
   text-decoration: none;
   font-size: 13px;
   line-height: 1.4;
+  transition: color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
 .cm-mob-lectures li a .no {

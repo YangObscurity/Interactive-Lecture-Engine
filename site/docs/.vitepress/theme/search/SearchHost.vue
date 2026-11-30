@@ -5,7 +5,7 @@
  * Replaces VitePress' monolithic local search box while keeping navbar button compatibility selectors
  * (`.VPNavBarSearch`, `#local-search`).
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useData, useRouter } from 'vitepress'
 import { useT } from '../../i18n/useT.ts'
 import { splitLocale } from '../core/route.ts'
@@ -29,6 +29,23 @@ const activeIndex = ref(0)
 const revision = ref(0)
 
 let restoreFocusEl: HTMLElement | null = null
+let pendingRestoreEl: HTMLElement | null = null
+let closeFocusRaf = 0
+
+function cancelCloseFocusRaf(): void {
+  if (closeFocusRaf && typeof cancelAnimationFrame !== 'undefined') {
+    cancelAnimationFrame(closeFocusRaf)
+    closeFocusRaf = 0
+  }
+}
+
+function onBackdropBeforeEnter(el: Element): void {
+  el.removeAttribute('inert')
+}
+
+function onBackdropBeforeLeave(el: Element): void {
+  el.setAttribute('inert', '')
+}
 
 const localeKeys = computed(() =>
   Object.keys(site.value.locales ?? {}).filter((k) => k !== 'root'),
@@ -106,13 +123,34 @@ watch(currentGroupId, (grp) => {
 })
 
 function openSearch(): void {
-  if (typeof document !== 'undefined') {
-    restoreFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : triggerRef.value
+  cancelCloseFocusRaf()
+  const prevPending = pendingRestoreEl
+  pendingRestoreEl = null
+  const active =
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+  if (
+    active &&
+    active !== document.body &&
+    active !== document.documentElement &&
+    !active.closest('.lec-search-backdrop')
+  ) {
+    restoreFocusEl = active
+  } else if (prevPending?.isConnected) {
+    restoreFocusEl = prevPending
+  } else if (!restoreFocusEl?.isConnected) {
+    restoreFocusEl = triggerRef.value
   }
   // spec board 04.2: on a group or lecture page the default scope is "this group"
   scope.value = currentGroupId.value ? 'group' : 'all'
   isOpen.value = true
   loadIndex(true)
+  void nextTick(() => {
+    if (isOpen.value) {
+      backdropRef.value?.querySelector<HTMLInputElement>('input')?.focus()
+    }
+  })
 }
 
 function loadIndex(forceRetry = false): void {
@@ -122,17 +160,27 @@ function loadIndex(forceRetry = false): void {
 }
 
 function closeSearch(): void {
+  if (!isOpen.value) return
   isOpen.value = false
-  const target = restoreFocusEl ?? triggerRef.value
+  const target = (restoreFocusEl?.isConnected ? restoreFocusEl : null) ?? triggerRef.value
   restoreFocusEl = null
+  pendingRestoreEl = target
+  cancelCloseFocusRaf()
   if (target && typeof requestAnimationFrame !== 'undefined') {
-    requestAnimationFrame(() => target.focus())
+    closeFocusRaf = requestAnimationFrame(() => {
+      closeFocusRaf = 0
+      const el = pendingRestoreEl
+      pendingRestoreEl = null
+      if (!isOpen.value && el?.isConnected) el.focus()
+    })
   }
 }
 
 function openHit(hit: SearchHitView): void {
   isOpen.value = false
+  cancelCloseFocusRaf()
   restoreFocusEl = null
+  pendingRestoreEl = null
   void router.go(hit.href)
 }
 
@@ -290,6 +338,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleGlobalKeyDown)
   if (revisionFrame && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(revisionFrame)
+  cancelCloseFocusRaf()
+  pendingRestoreEl = null
 })
 </script>
 
@@ -312,9 +362,20 @@ onBeforeUnmount(() => {
     </button>
 
     <Teleport to="body">
-      <div v-if="isOpen" ref="backdropRef" class="lec-search-backdrop" @mousedown.self="closeSearch">
-        <LecSlot name="SearchPanel" v-bind="panelProps" />
-      </div>
+      <Transition
+        name="lec-modal"
+        @before-enter="onBackdropBeforeEnter"
+        @before-leave="onBackdropBeforeLeave"
+      >
+        <div
+          v-if="isOpen"
+          ref="backdropRef"
+          class="lec-search-backdrop"
+          @mousedown.self="closeSearch"
+        >
+          <LecSlot name="SearchPanel" v-bind="panelProps" />
+        </div>
+      </Transition>
     </Teleport>
   </div>
 </template>
@@ -339,6 +400,10 @@ onBeforeUnmount(() => {
   font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
 .lec-search-btn:hover,
