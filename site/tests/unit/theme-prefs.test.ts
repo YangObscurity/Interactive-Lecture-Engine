@@ -476,6 +476,19 @@ describe('cross-theme button & badge contrast guards', () => {
     expect(applyCustomTintToRoot(document.documentElement, { hue: 42, lightness: 95 }, { preserveLayer: true })).toBe(true)
     expect(document.documentElement.style.getPropertyValue('--lec-danger')).toBe('')
 
+    // Dark appearance skips custom tint in headScript (matches ReaderSettingsPanel's customCfg && !dark && themeId === 'reader')
+    document.documentElement.removeAttribute('style')
+    document.documentElement.classList.add('dark')
+    try {
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ theme: 'reader' }))
+      localStorage.setItem(STORAGE_KEYS.readerCustomTint, JSON.stringify({ hue: 42, lightness: 95 }))
+      localStorage.removeItem(STORAGE_KEYS.readerThemeLayer)
+      new Function(headScript(RT))()
+      expect(document.documentElement.style.getPropertyValue('--lec-bg')).toBe('')
+    } finally {
+      document.documentElement.classList.remove('dark')
+    }
+
     // Skin-aware dark chip defaults: datasheet dark chip is #0A120E (dark), while reader dark chip is #E2E5E9 (light)
     const darkBlackChipText = JSON.stringify({ modes: { dark: { 'chip-text': '#000000' } } })
     expect(validateThemeImportJson(darkBlackChipText, 'datasheet').ok).toBe(false)
