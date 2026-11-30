@@ -37,7 +37,6 @@ export interface CustomTintResult {
   tokens: Record<string, string>
 }
 
-const READER_LIGHT_TEXT = '#1F2328'
 export const CUSTOM_TINT_MIN_CONTRAST = 4.5
 export const CUSTOM_TINT_TEXT_CONTRAST = 7.0
 export const MAX_THEME_IMPORT_BYTES = 256 * 1024
@@ -49,7 +48,10 @@ export interface SkinPalette {
   text: string
   'text-muted': string
   accent: string
+  'on-accent': string
   danger: string
+  chip: string
+  'chip-text': string
 }
 
 export type SkinId = 'reader' | 'datasheet'
@@ -58,12 +60,12 @@ export type ReadingBaseId = 'paper' | 'sepia' | 'green' | 'dark'
 /** Exact palettes matching `docs/.vitepress/themes/{reader,datasheet}/theme.json`. */
 export const SKIN_PALETTES: Record<SkinId, { light: SkinPalette; dark: SkinPalette }> = {
   reader: {
-    light: { bg: '#ffffff', surface: '#f6f7f9', border: '#d5dbe1', text: '#1f2328', 'text-muted': '#57606a', accent: '#2155c4', danger: '#c4302b' },
-    dark: { bg: '#17191e', surface: '#1f232a', border: '#2f353e', text: '#e2e5e9', 'text-muted': '#9aa3ae', accent: '#7ea8ff', danger: '#ff7b72' },
+    light: { bg: '#ffffff', surface: '#f6f7f9', border: '#d5dbe1', text: '#1f2328', 'text-muted': '#57606a', accent: '#2155c4', 'on-accent': '#ffffff', danger: '#c4302b', chip: '#1f2328', 'chip-text': '#ffffff' },
+    dark: { bg: '#17191e', surface: '#1f232a', border: '#2f353e', text: '#e2e5e9', 'text-muted': '#9aa3ae', accent: '#7ea8ff', 'on-accent': '#17191e', danger: '#ff7b72', chip: '#e2e5e9', 'chip-text': '#17191e' },
   },
   datasheet: {
-    light: { bg: '#f5f6f3', surface: '#ffffff', border: '#cbd2cc', text: '#1c2b3a', 'text-muted': '#52606d', accent: '#0f5b3e', danger: '#b3261e' },
-    dark: { bg: '#0f1d17', surface: '#15281f', border: '#24392f', text: '#e6ece7', 'text-muted': '#9db0a4', accent: '#4fb386', danger: '#f07068' },
+    light: { bg: '#f5f6f3', surface: '#ffffff', border: '#cbd2cc', text: '#1c2b3a', 'text-muted': '#52606d', accent: '#0f5b3e', 'on-accent': '#ffffff', danger: '#b3261e', chip: '#1c2b3a', 'chip-text': '#f5f6f3' },
+    dark: { bg: '#0f1d17', surface: '#15281f', border: '#24392f', text: '#e6ece7', 'text-muted': '#9db0a4', accent: '#4fb386', 'on-accent': '#0f1d17', danger: '#f07068', chip: '#0a120e', 'chip-text': '#e6ece7' },
   },
 }
 
@@ -252,6 +254,19 @@ export function computeCustomTint(hue: number, lightness: number): CustomTintRes
     '--lec-accent-tint': accentTintHex,
     '--lec-on-accent': onAccentHex,
   }
+  if (dark) {
+    const dangerRes = searchContrast(66, 94, 2, 4, 85, surfaceHex, CUSTOM_TINT_MIN_CONTRAST)
+    const warningRes = searchContrast(62, 92, 2, 40, 82, surfaceHex, CUSTOM_TINT_MIN_CONTRAST)
+    const doneRes = searchContrast(60, 92, 2, 145, 58, surfaceHex, CUSTOM_TINT_MIN_CONTRAST)
+    tokens['--lec-danger'] = dangerRes.hex
+    tokens['--lec-warning'] = warningRes.hex
+    tokens['--lec-done'] = doneRes.hex
+    tokens['--lec-done-text'] = doneRes.hex
+    tokens['--lec-chip'] = textRes.hex
+    tokens['--lec-chip-text'] = bgHex
+    tokens['--lec-chip-edge'] = textRes.hex
+    tokens['--lec-canvas'] = bgHex
+  }
 
   return {
     hue: cleanHue,
@@ -309,6 +324,14 @@ const CUSTOM_TINT_TOKEN_PROPS = [
   '--lec-accent',
   '--lec-accent-tint',
   '--lec-on-accent',
+  '--lec-danger',
+  '--lec-warning',
+  '--lec-done',
+  '--lec-done-text',
+  '--lec-chip',
+  '--lec-chip-text',
+  '--lec-chip-edge',
+  '--lec-canvas',
 ] as const
 
 export function clearCustomTintProps(root: HTMLElement | null): void {
@@ -319,7 +342,11 @@ export function clearCustomTintProps(root: HTMLElement | null): void {
   root.style.removeProperty('color-scheme')
 }
 
-export function applyCustomTintToRoot(root: HTMLElement | null, cfg: CustomTintConfig | null): boolean {
+export function applyCustomTintToRoot(
+  root: HTMLElement | null,
+  cfg: CustomTintConfig | null,
+  opts?: { preserveLayer?: boolean },
+): boolean {
   if (!root) return false
   if (!cfg) {
     clearCustomTintProps(root)
@@ -329,8 +356,22 @@ export function applyCustomTintToRoot(root: HTMLElement | null, cfg: CustomTintC
   if (!result.pass) {
     return false
   }
+  if (!opts?.preserveLayer) {
+    clearCustomTintProps(root)
+  }
   for (const [prop, val] of Object.entries(result.tokens)) {
     root.style.setProperty(prop, val)
+  }
+  if (!result.dark && opts?.preserveLayer) {
+    const existingDanger = root.style.getPropertyValue('--lec-danger').trim()
+    if (
+      parseHex(existingDanger) &&
+      (contrast(result.onAccentHex, existingDanger) < CUSTOM_TINT_MIN_CONTRAST ||
+        contrast(existingDanger, result.bgHex) < CUSTOM_TINT_MIN_CONTRAST ||
+        contrast(existingDanger, result.surfaceHex) < CUSTOM_TINT_MIN_CONTRAST)
+    ) {
+      root.style.removeProperty('--lec-danger')
+    }
   }
   root.style.colorScheme = result.dark ? 'dark' : 'light'
   return true
@@ -366,7 +407,22 @@ function sanitizeModeGroup(rawMode: Record<string, unknown>): {
   return { values: out }
 }
 
-export function validateThemeImportJson(rawText: string): ThemeImportOutcome {
+/** 6-entry skin + mode/tint palette defaults matching `themes/{reader,datasheet}/theme.json`. */
+const MODE_DEFAULTS: Record<string, { bg: string; text: string; accent: string; 'on-accent': string; danger: string; chip: string; 'chip-text': string }> = {
+  'reader:light': { bg: '#FFFFFF', text: '#1F2328', accent: '#2155C4', 'on-accent': '#FFFFFF', danger: '#C4302B', chip: '#1F2328', 'chip-text': '#FFFFFF' },
+  'reader:sepia': { bg: '#F5ECD9', text: '#3A2F22', accent: '#1E4FB0', 'on-accent': '#FFFFFF', danger: '#B12A25', chip: '#3A2F22', 'chip-text': '#F5ECD9' },
+  'reader:green': { bg: '#CCE8CF', text: '#1C2A1F', accent: '#1A44A0', 'on-accent': '#FFFFFF', danger: '#A3221E', chip: '#1C2A1F', 'chip-text': '#CCE8CF' },
+  'reader:dark': { bg: '#17191E', text: '#E2E5E9', accent: '#7EA8FF', 'on-accent': '#17191E', danger: '#FF7B72', chip: '#E2E5E9', 'chip-text': '#17191E' },
+  'datasheet:light': { bg: '#F5F6F3', text: '#1C2B3A', accent: '#0F5B3E', 'on-accent': '#FFFFFF', danger: '#B3261E', chip: '#1C2B3A', 'chip-text': '#F5F6F3' },
+  'datasheet:dark': { bg: '#0F1D17', text: '#E6ECE7', accent: '#4FB386', 'on-accent': '#0F1D17', danger: '#F07068', chip: '#0A120E', 'chip-text': '#E6ECE7' },
+}
+
+function modeDefaultsFor(skin: SkinId, modeKey: string) {
+  const key = `${skin}:${modeKey}`
+  return MODE_DEFAULTS[key] ?? MODE_DEFAULTS[`${skin}:${modeKey === 'dark' ? 'dark' : 'light'}`] ?? MODE_DEFAULTS['reader:light']!
+}
+
+export function validateThemeImportJson(rawText: string, skin: SkinId = 'reader'): ThemeImportOutcome {
   if (rawText.length > MAX_THEME_IMPORT_BYTES) {
     return { ok: false, message: 'Theme file exceeds 256 KB size limit' }
   }
@@ -422,14 +478,66 @@ export function validateThemeImportJson(rawText: string): ThemeImportOutcome {
   }
 
   for (const [modeName, vals] of Object.entries(modesOut)) {
-    const bgHex = vals.bg ?? (modeName === 'dark' ? '#14171C' : '#FFFFFF')
-    const textHex = vals.text ?? (modeName === 'dark' ? '#E6EDF3' : READER_LIGHT_TEXT)
+    const pal = modeDefaultsFor(skin, modeName)
+    const bgHex = vals.bg ?? pal.bg
+    const textHex = vals.text ?? pal.text
     if (parseHex(bgHex) && parseHex(textHex)) {
       const ratio = contrast(textHex, bgHex)
       if (ratio < CUSTOM_TINT_MIN_CONTRAST) {
         return {
           ok: false,
           message: `Mode "${modeName}" text contrast ${ratio.toFixed(2)}:1 is below ${CUSTOM_TINT_MIN_CONTRAST}:1`,
+        }
+      }
+    }
+    if (vals.accent !== undefined || vals['on-accent'] !== undefined || vals.danger !== undefined) {
+      const accHex = vals.accent ?? pal.accent
+      if (vals.accent !== undefined && parseHex(accHex) && parseHex(bgHex)) {
+        const bgRatio = contrast(accHex, bgHex)
+        if (bgRatio < CUSTOM_TINT_MIN_CONTRAST) {
+          return {
+            ok: false,
+            message: `Mode "${modeName}" accent contrast ${bgRatio.toFixed(2)}:1 against bg is below ${CUSTOM_TINT_MIN_CONTRAST}:1`,
+          }
+        }
+      }
+      if (vals['on-accent'] === undefined && vals.accent !== undefined && parseHex(accHex)) {
+        vals['on-accent'] = contrast('#FFFFFF', accHex) >= contrast('#000000', accHex) ? '#FFFFFF' : '#000000'
+      }
+      const onAccHex = vals['on-accent'] ?? pal['on-accent']
+      if ((vals.accent !== undefined || vals['on-accent'] !== undefined) && parseHex(accHex) && parseHex(onAccHex)) {
+        const ratio = contrast(onAccHex, accHex)
+        if (ratio < CUSTOM_TINT_MIN_CONTRAST) {
+          return {
+            ok: false,
+            message: `Mode "${modeName}" on-accent contrast ${ratio.toFixed(2)}:1 is below ${CUSTOM_TINT_MIN_CONTRAST}:1`,
+          }
+        }
+      }
+      const effDangerHex = vals.danger ?? pal.danger
+      if (parseHex(onAccHex) && parseHex(effDangerHex)) {
+        const dangerRatio = contrast(onAccHex, effDangerHex)
+        if (dangerRatio < CUSTOM_TINT_MIN_CONTRAST) {
+          return {
+            ok: false,
+            message: `Mode "${modeName}" on-accent contrast ${dangerRatio.toFixed(2)}:1 against danger is below ${CUSTOM_TINT_MIN_CONTRAST}:1`,
+          }
+        }
+      }
+    }
+    if (vals.chip !== undefined || vals['chip-text'] !== undefined) {
+      const chipHex = vals.chip ?? pal.chip
+      if (vals['chip-text'] === undefined && vals.chip !== undefined && parseHex(chipHex)) {
+        vals['chip-text'] = contrast('#FFFFFF', chipHex) >= contrast('#000000', chipHex) ? '#FFFFFF' : '#000000'
+      }
+      const chipTextHex = vals['chip-text'] ?? pal['chip-text']
+      if (parseHex(chipHex) && parseHex(chipTextHex)) {
+        const ratio = contrast(chipTextHex, chipHex)
+        if (ratio < CUSTOM_TINT_MIN_CONTRAST) {
+          return {
+            ok: false,
+            message: `Mode "${modeName}" chip-text contrast ${ratio.toFixed(2)}:1 is below ${CUSTOM_TINT_MIN_CONTRAST}:1`,
+          }
         }
       }
     }
@@ -476,8 +584,67 @@ export function applyThemeLayerToRoot(
   const values = layer.modes[modeKey] ?? layer.modes.light
   if (!values) return
   for (const [token, val] of Object.entries(values)) {
-    if (typeof val === 'string' && READER_OVERRIDABLE.has(token as ModeToken)) {
+    if (typeof val === 'string' && READER_OVERRIDABLE.has(token as ModeToken) && parseHex(val)) {
       root.style.setProperty(`--lec-${token}`, val)
+    }
+  }
+  const skin: SkinId = root.getAttribute('data-lec-theme') === 'datasheet' ? 'datasheet' : 'reader'
+  const effectiveMode = isDark ? 'dark' : skin === 'reader' && (activeTint === 'sepia' || activeTint === 'green') ? activeTint : 'light'
+  const pal = modeDefaultsFor(skin, effectiveMode)
+  const defAcc = pal.accent
+  const defOnAcc = pal['on-accent']
+  const defDanger = pal.danger
+  const defChip = pal.chip
+  const accVal = typeof values.accent === 'string' && parseHex(values.accent) ? values.accent : null
+  const onVal = typeof values['on-accent'] === 'string' && parseHex(values['on-accent']) ? values['on-accent'] : null
+  let effOn = defOnAcc
+  if (accVal || onVal) {
+    const effAcc = accVal ?? defAcc
+    if (!onVal || contrast(onVal, effAcc) < CUSTOM_TINT_MIN_CONTRAST) {
+      if (accVal) {
+        const derived = contrast('#FFFFFF', effAcc) >= contrast('#000000', effAcc) ? '#FFFFFF' : '#000000'
+        root.style.setProperty('--lec-on-accent', derived)
+        effOn = derived
+      } else {
+        root.style.removeProperty('--lec-on-accent')
+      }
+    } else {
+      effOn = onVal
+    }
+  }
+  const dangerVal = typeof values.danger === 'string' && parseHex(values.danger) ? values.danger : null
+  if (accVal || onVal || dangerVal) {
+    const effDanger = dangerVal ?? defDanger
+    if (contrast(effOn, effDanger) < CUSTOM_TINT_MIN_CONTRAST) {
+      if (dangerVal && contrast(effOn, defDanger) >= CUSTOM_TINT_MIN_CONTRAST) {
+        root.style.removeProperty('--lec-danger')
+      } else if (accVal) {
+        root.style.removeProperty('--lec-accent')
+        root.style.removeProperty('--lec-on-accent')
+        if (dangerVal && contrast(defOnAcc, dangerVal) < CUSTOM_TINT_MIN_CONTRAST) {
+          root.style.removeProperty('--lec-danger')
+        }
+      } else if (onVal) {
+        root.style.removeProperty('--lec-on-accent')
+        if (dangerVal && contrast(defOnAcc, dangerVal) < CUSTOM_TINT_MIN_CONTRAST) {
+          root.style.removeProperty('--lec-danger')
+        }
+      } else if (dangerVal) {
+        root.style.removeProperty('--lec-danger')
+      }
+    }
+  }
+  const chipVal = typeof values.chip === 'string' && parseHex(values.chip) ? values.chip : null
+  const chipTextVal = typeof values['chip-text'] === 'string' && parseHex(values['chip-text']) ? values['chip-text'] : null
+  if (chipVal || chipTextVal) {
+    const effChip = chipVal ?? defChip
+    if (!chipTextVal || contrast(chipTextVal, effChip) < CUSTOM_TINT_MIN_CONTRAST) {
+      if (chipVal) {
+        const derived = contrast('#FFFFFF', effChip) >= contrast('#000000', effChip) ? '#FFFFFF' : '#000000'
+        root.style.setProperty('--lec-chip-text', derived)
+      } else {
+        root.style.removeProperty('--lec-chip-text')
+      }
     }
   }
 }

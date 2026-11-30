@@ -392,11 +392,11 @@
 [data-lec-theme='datasheet'] .lec-dashboard .db-t tr.cur td { background: var(--lec-surface); }
 [data-lec-theme='datasheet'] .lec-dashboard .db-t tr.cur td:first-child { box-shadow: inset 4px 0 0 var(--lec-text); }
 /* buttons: 1.5px text edge, mono 12.5px, radius-1; primary in --lec-chip; danger dashed (规格板 14.2 第 7 条) */
-[data-lec-theme='datasheet'] .lec-dashboard .db-btn { border-radius: var(--lec-radius-1, 2px); border: 1.5px solid var(--lec-text); font: 600 12.5px var(--lec-font-mono); background: var(--lec-bg); }
+[data-lec-theme='datasheet'] .lec-dashboard .db-btn { border-radius: var(--lec-radius-1, 2px); border: 1.5px solid var(--lec-text); font: 600 12.5px var(--lec-font-mono); background: var(--lec-bg); color: var(--lec-text); }
 [data-lec-theme='datasheet'] .lec-dashboard .db-btn:hover:not(:disabled) { background: var(--lec-surface); border-color: var(--lec-text); }
 [data-lec-theme='datasheet'] .lec-dashboard .db-btn.primary,
 [data-lec-theme='datasheet'] .lec-dashboard .db-btn.primary:hover:not(:disabled) { background: var(--lec-chip); border-color: var(--lec-chip); color: var(--lec-chip-text); }
-[data-lec-theme='datasheet'] .lec-dashboard .db-btn.danger { border-color: var(--lec-danger); border-style: dashed; color: var(--lec-danger); }
+[data-lec-theme='datasheet'] .lec-dashboard .db-btn:is(.danger, .db-btn-danger) { border-color: var(--lec-danger); border-style: dashed; color: var(--lec-danger); }
 [data-lec-theme='datasheet'] .lec-dashboard .db-btn[aria-pressed='true'] { background: var(--lec-text); color: var(--lec-bg); border-color: var(--lec-text); }
 html.dark[data-lec-theme='datasheet'] .lec-dashboard .db-btn.primary,
 html.dark[data-lec-theme='datasheet'] .lec-dashboard .db-btn.primary:hover:not(:disabled) { background: var(--lec-accent); border-color: var(--lec-accent); color: var(--lec-on-accent); }
@@ -549,7 +549,9 @@ html:has(.lec-dashboard .db-savebar) { scroll-padding-bottom: 72px; }
 .lec-dashboard .db-ck input[type='checkbox']:indeterminate::after { content: ''; width: 8px; height: 0; border-top: 2px solid var(--lec-on-accent); }
 [data-lec-theme='datasheet'] .lec-dashboard .db-ck input[type='checkbox'] { border-radius: 0; border: 1.5px solid var(--lec-text); }
 [data-lec-theme='datasheet'] .lec-dashboard .db-ck input[type='checkbox']:checked { background: var(--lec-text); border-color: var(--lec-text); }
+[data-lec-theme='datasheet'] .lec-dashboard .db-ck input[type='checkbox']:checked::after { border-right-color: var(--lec-bg); border-bottom-color: var(--lec-bg); }
 [data-lec-theme='datasheet'] .lec-dashboard .db-ck input[type='checkbox']:indeterminate { background: var(--lec-text); border-color: var(--lec-text); }
+[data-lec-theme='datasheet'] .lec-dashboard .db-ck input[type='checkbox']:indeterminate::after { border-top-color: var(--lec-bg); }
 
 .lec-dashboard .db-tp { position: relative; display: inline-block; max-width: 100%; }
 .lec-dashboard .db-tp-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; min-width: 9.5em; max-width: 100%; padding: 5px 10px; border: var(--db-line); border-radius: var(--db-r-sm); background: var(--lec-surface); color: var(--lec-text); font: inherit; font-size: 13.5px; line-height: 1.3; text-align: left; cursor: pointer; transition: border-color var(--lec-dur-fast) var(--lec-ease-out), background-color var(--lec-dur-fast) var(--lec-ease-out); }

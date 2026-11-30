@@ -60,7 +60,7 @@ const jsonMsg = ref('')
 const jsonErr = ref(false)
 
 function validateJson(): void {
-  const res = validateThemeImportJson(jsonInput.value)
+  const res = validateThemeImportJson(jsonInput.value, activeTheme.value === 'datasheet' ? 'datasheet' : 'reader')
   jsonErr.value = !res.ok
   jsonMsg.value = res.ok ? t('dsh.lk.jsonOk', { n: res.tokenCount }) : 'message' in res ? res.message : 'invalid'
 }
@@ -194,6 +194,7 @@ const miniPreviewStyle = computed(() => {
     '--lec-text': p.text,
     '--lec-text-muted': p['text-muted'],
     '--lec-accent': p.accent,
+    '--lec-on-accent': p['on-accent'],
     '--lec-danger': p.danger,
     '--lec-border': currentBorderHex.value,
   }
@@ -208,6 +209,7 @@ function skinCardStyle(skin: string): Record<string, string> {
     '--lec-text': p.text,
     '--lec-text-muted': p['text-muted'],
     '--lec-accent': p.accent,
+    '--lec-on-accent': p['on-accent'],
     '--lec-danger': p.danger,
     '--lec-border': p.border,
   }

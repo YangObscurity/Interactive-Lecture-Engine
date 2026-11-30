@@ -594,8 +594,8 @@ html.reading-mode .reading-mode-nav-btn .rm-text {
   display: inline-block;
   padding: 2px 10px;
   border-radius: 999px;
-  background: var(--accent, var(--vp-c-brand-1));
-  color: #fff;
+  background: var(--lec-accent, var(--accent, var(--vp-c-brand-1)));
+  color: var(--lec-on-accent, var(--vp-c-white));
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
