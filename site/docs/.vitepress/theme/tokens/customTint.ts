@@ -362,6 +362,17 @@ export function applyCustomTintToRoot(
   for (const [prop, val] of Object.entries(result.tokens)) {
     root.style.setProperty(prop, val)
   }
+  if (!result.dark && opts?.preserveLayer) {
+    const existingDanger = root.style.getPropertyValue('--lec-danger').trim()
+    if (
+      parseHex(existingDanger) &&
+      (contrast(result.onAccentHex, existingDanger) < CUSTOM_TINT_MIN_CONTRAST ||
+        contrast(existingDanger, result.bgHex) < CUSTOM_TINT_MIN_CONTRAST ||
+        contrast(existingDanger, result.surfaceHex) < CUSTOM_TINT_MIN_CONTRAST)
+    ) {
+      root.style.removeProperty('--lec-danger')
+    }
+  }
   root.style.colorScheme = result.dark ? 'dark' : 'light'
   return true
 }

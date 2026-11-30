@@ -460,6 +460,22 @@ describe('cross-theme button & badge contrast guards', () => {
     expect(applyCustomTintToRoot(document.documentElement, { hue: 42, lightness: 95 }, { preserveLayer: true })).toBe(true)
     expect(document.documentElement.style.getPropertyValue('--lec-danger').toUpperCase()).toBe('#991B1B')
 
+    // Conflicting theme-layer danger (#FF0000: 4.00:1 vs custom tint's #FFFFFF on-accent) is stripped by both headScript & runtime
+    const conflictingLayer = { modes: { light: { accent: '#767676', 'on-accent': '#000000', danger: '#FF0000' } } }
+    document.documentElement.removeAttribute('style')
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ theme: 'reader' }))
+    localStorage.setItem('vitepress-theme-appearance', 'light')
+    localStorage.setItem(STORAGE_KEYS.readerThemeLayer, JSON.stringify(conflictingLayer))
+    localStorage.setItem(STORAGE_KEYS.readerCustomTint, JSON.stringify({ hue: 42, lightness: 95 }))
+    new Function(headScript(RT))()
+    expect(document.documentElement.style.getPropertyValue('--lec-danger')).toBe('')
+
+    clearCustomTintProps(document.documentElement)
+    document.documentElement.setAttribute('data-lec-theme', 'reader')
+    applyThemeLayerToRoot(document.documentElement, conflictingLayer, false)
+    expect(applyCustomTintToRoot(document.documentElement, { hue: 42, lightness: 95 }, { preserveLayer: true })).toBe(true)
+    expect(document.documentElement.style.getPropertyValue('--lec-danger')).toBe('')
+
     // Skin-aware dark chip defaults: datasheet dark chip is #0A120E (dark), while reader dark chip is #E2E5E9 (light)
     const darkBlackChipText = JSON.stringify({ modes: { dark: { 'chip-text': '#000000' } } })
     expect(validateThemeImportJson(darkBlackChipText, 'datasheet').ok).toBe(false)

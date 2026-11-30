@@ -216,6 +216,7 @@ export function headScript(rt: ThemeRuntime): string {
     `if(cdk){var dg=sr(66,94,2,4,85,sf,4.5)||rgb(4,85,94),wn=sr(62,92,2,40,82,sf,4.5)||rgb(40,82,92),dn=sr(60,92,2,145,58,sf,4.5)||rgb(145,58,92);` +
     `d.style.setProperty('--lec-danger',hx(dg));d.style.setProperty('--lec-warning',hx(wn));d.style.setProperty('--lec-done',hx(dn));d.style.setProperty('--lec-done-text',hx(dn));` +
     `d.style.setProperty('--lec-chip',hx(tx));d.style.setProperty('--lec-chip-text',hx(bg));d.style.setProperty('--lec-chip-edge',hx(tx));d.style.setProperty('--lec-canvas',hx(bg))}` +
+    `else{var ed=d.style.getPropertyValue('--lec-danger').trim();if(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(ed)){var edr=ph(ed);if(cr2(ph(oa),edr)<4.5||cr2(edr,bg)<4.5||cr2(edr,sf)<4.5)d.style.removeProperty('--lec-danger')}}` +
     `d.style.colorScheme=cdk?'dark':'light'}}}}}catch(e){}})()`
   )
 }
