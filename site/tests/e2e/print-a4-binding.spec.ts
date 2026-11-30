@@ -167,16 +167,28 @@ test.describe('A4 multi-page binding export (print.css + LectureExportButton)', 
     })
 
     // Continuous scroll PDF with explicit @page override must keep full single tall page without A4 page-1 truncation
-    const contHeight = await page.evaluate(() => {
+    await page.setViewportSize({ width: 1200, height: 860 })
+    await page.evaluate(() => {
       document.documentElement.classList.remove('dark', 'reading-mode', 'has-ai-split')
       document.documentElement.dataset.lecPrint = 'continuous'
-      const h = Math.ceil(Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)) + 80
+    })
+    await page.emulateMedia({ media: 'print' })
+    const contHeight = await page.evaluate(() => {
+      const vpDoc = document.querySelector('.VPDoc')
+      const vpBottom = vpDoc ? Math.ceil(vpDoc.getBoundingClientRect().bottom + window.scrollY) : 0
+      const baseH = Math.ceil(Math.max(document.documentElement.scrollHeight, document.body.scrollHeight, vpBottom))
+      // Allow print font-metric reflow headroom so the full continuous document fits cleanly on 1 tall page
+      const h = Math.ceil(baseH * 1.25) + 200
       const st = document.createElement('style')
       st.id = '__lec_cont_test__'
       st.textContent = `
-        @page { size: 1200px ${h}px !important; margin: 0 !important; @top-left { content: none !important; } @top-center { content: none !important; } @top-right { content: none !important; } @bottom-left { content: none !important; } @bottom-center { content: none !important; } @bottom-right { content: none !important; } }
+        @page { size: 1200px ${h}px; margin: 0 !important; @top-left { content: none !important; } @top-center { content: none !important; } @top-right { content: none !important; } @bottom-left { content: none !important; } @bottom-center { content: none !important; } @bottom-right { content: none !important; } }
         @page :left { margin: 0 !important; }
         @page :right { margin: 0 !important; }
+        @page :first { margin: 0 !important; }
+        @media print {
+          html, body, .Layout { min-height: 0 !important; height: auto !important; }
+        }
       `
       document.head.appendChild(st)
       return h
@@ -186,11 +198,13 @@ test.describe('A4 multi-page binding export (print.css + LectureExportButton)', 
       height: `${contHeight}px`,
       preferCSSPageSize: true,
       printBackground: true,
-      pageRanges: '1',
       margin: { top: '0px', bottom: '0px', left: '0px', right: '0px' },
     })
     const contLatin = contPdf.toString('latin1')
     expect((contLatin.match(/\/Type\s*\/Page\b/g) || []).length).toBe(1)
+    const mediaBoxMatch = contLatin.match(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/)
+    expect(mediaBoxMatch).not.toBeNull()
+    expect(Number(mediaBoxMatch![2])).toBeGreaterThan(1000)
     expect(contPdf.byteLength).toBeGreaterThan(10_000)
 
     expect(pageErrors).toEqual([])
