@@ -116,8 +116,8 @@ export const LECTURE_EXPORT = {
     continuousWidth: '1200px',
     /** 标准 A4 纸张规格（传给 Chromium 的 page.pdf） */
     a4Format: 'A4',
-    /** A4 页边距：上下 16mm、左右 14mm */
-    a4Margin: { top: '16mm', bottom: '16mm', left: '14mm', right: '14mm' },
+    /** A4 装订页边距：上下 18mm、装订内侧 20mm、外侧 14mm（奇偶页自动镜像） */
+    a4Margin: { top: '18mm', bottom: '18mm', left: '20mm', right: '14mm' },
   },
 
   /**

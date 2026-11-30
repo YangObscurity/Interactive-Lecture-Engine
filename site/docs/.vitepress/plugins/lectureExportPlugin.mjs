@@ -57,7 +57,7 @@ const FALLBACK_CONFIG = {
   pdf: {
     continuousWidth: '1200px',
     a4Format: 'A4',
-    a4Margin: { top: '16mm', bottom: '16mm', left: '14mm', right: '14mm' },
+    a4Margin: { top: '18mm', bottom: '18mm', left: '20mm', right: '14mm' },
   },
   chartWaitTimeoutMs: 15000,
   minValidBytes: 1000,
@@ -905,12 +905,15 @@ export function lectureExportPlugin() {
             })
           await page.evaluate(() => document.fonts?.ready).catch(() => {})
 
-          // 展开所有自测折叠框，确保打印及长图中所有解析与答案可见
-          await page.evaluate(() => {
+          // 清理暗色/阅读/伴读分屏态，并展开所有自测折叠框，确保导出排版干净完整
+          await page.evaluate((reqType) => {
+            const root = document.documentElement
+            root.classList.remove('dark', 'reading-mode', 'has-ai-split')
+            root.dataset.lecPrint = reqType === 'a4' ? 'a4' : 'continuous'
             document.querySelectorAll('details:not(.chart-code)').forEach((d) => {
               d.setAttribute('open', '')
             })
-          })
+          }, requestedType)
 
           // 触发图表自适应：为当前导出格式适配最佳宽度（A4 纸为 660px，长卷/长图依据版心动态标定，防右侧截断）
           await page.evaluate((reqType) => {
@@ -948,11 +951,29 @@ export function lectureExportPlugin() {
           const pdfCfg = { ...FALLBACK_CONFIG.pdf, ...(CONFIG.pdf || {}) }
 
           if (requestedType === 'continuous') {
-            // 单页无限长卷：高 = 实测内容高，pageRanges: '1' 强制只出一页（否则末尾出白页）
+            // 单页无限长卷：覆盖 print.css 的默认 A4 @page 规则，防止 pageRanges:'1' 把长卷截断在第 1 页
+            await page.addStyleTag({
+              content: `
+                @page {
+                  size: ${pdfCfg.continuousWidth} ${targetHeight}px !important;
+                  margin: 0 !important;
+                  @top-left { content: none !important; }
+                  @top-center { content: none !important; }
+                  @top-right { content: none !important; }
+                  @bottom-left { content: none !important; }
+                  @bottom-center { content: none !important; }
+                  @bottom-right { content: none !important; }
+                }
+                @page :left { margin: 0 !important; @top-left { content: none !important; } }
+                @page :right { margin: 0 !important; @top-right { content: none !important; } }
+                @page :first { margin: 0 !important; }
+              `,
+            })
             await page.pdf({
               path: targetFilePath,
               width: pdfCfg.continuousWidth,
               height: `${targetHeight}px`,
+              preferCSSPageSize: true,
               printBackground: true,
               pageRanges: '1',
               margin: { top: '0px', bottom: '0px', left: '0px', right: '0px' },
@@ -960,11 +981,64 @@ export function lectureExportPlugin() {
           } else if (requestedType === 'png') {
             await page.screenshot({ path: targetFilePath, fullPage: true })
           } else if (requestedType === 'a4') {
+            const headerTitle = await page.evaluate(() => {
+              const raw =
+                document.querySelector('.lec-tb-h1, .vp-doc h1')?.textContent?.trim() ||
+                document.title ||
+                ''
+              const compact = raw.replace(/\s+/g, ' ').trim()
+              const clipped = compact.length > 46 ? `${compact.slice(0, 45)}…` : compact
+              return clipped.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+            })
+            const a4Format = pdfCfg.a4Format || FALLBACK_CONFIG.pdf.a4Format
+            const m = { ...FALLBACK_CONFIG.pdf.a4Margin, ...(pdfCfg.a4Margin || {}) }
+            await page.addStyleTag({
+              content: `
+                @page {
+                  size: ${a4Format} portrait;
+                  margin: ${m.top} ${m.right} ${m.bottom} ${m.left};
+                  @top-left { content: ""; }
+                  @top-center { content: ""; }
+                  @top-right { content: ""; }
+                  @bottom-left { content: ""; }
+                  @bottom-right { content: ""; }
+                  @bottom-center {
+                    content: counter(page) " / " counter(pages);
+                    font-size: 9pt;
+                    color: #64748b;
+                  }
+                }
+                @page :left {
+                  margin-left: ${m.right};
+                  margin-right: ${m.left};
+                  @top-left {
+                    content: "${headerTitle}";
+                    font-size: 8.5pt;
+                    color: #64748b;
+                  }
+                }
+                @page :right {
+                  margin-left: ${m.left};
+                  margin-right: ${m.right};
+                  @top-right {
+                    content: "${headerTitle}";
+                    font-size: 8.5pt;
+                    color: #64748b;
+                  }
+                }
+                @page :first {
+                  @top-left { content: none; }
+                  @top-center { content: none; }
+                  @top-right { content: none; }
+                }
+              `,
+            })
             await page.pdf({
               path: targetFilePath,
-              format: pdfCfg.a4Format,
+              format: a4Format,
+              preferCSSPageSize: true,
               printBackground: true,
-              margin: pdfCfg.a4Margin,
+              margin: m,
             })
           } else {
             return json(400, { ok: false, error: `未知导出类型: ${requestedType}` })
@@ -1025,38 +1099,51 @@ const EXPORT_STYLE = `
     visibility: hidden !important;
     opacity: 0 !important;
   }
-  /* 彻底清除 VitePress 侧边栏与本地导航残留偏移，确保 100% 物理居中 */
+  /* 彻底清除 VitePress 侧边栏与本地导航残留偏移；A4 模式占满 @page 版心不叠额外 40px 边距 */
   .VPContent,
   .VPContent.has-sidebar {
     padding-left: 0 !important;
     padding-right: 0 !important;
-    padding-top: 40px !important;
+    padding-top: 0 !important;
     margin: 0 auto !important;
     width: 100% !important;
     max-width: 100% !important;
     box-sizing: border-box !important;
+  }
+  html:not([data-lec-print="a4"]) .VPContent,
+  html:not([data-lec-print="a4"]) .VPContent.has-sidebar {
+    padding-top: 40px !important;
   }
   .VPDoc,
   .VPDoc.has-sidebar,
   .VPDoc.has-aside {
-    padding: 0 40px !important;
-    max-width: 1000px !important;
+    padding: 0 !important;
+    max-width: 100% !important;
     margin: 0 auto !important;
     width: 100% !important;
     box-sizing: border-box !important;
   }
+  html:not([data-lec-print="a4"]) .VPDoc,
+  html:not([data-lec-print="a4"]) .VPDoc.has-sidebar,
+  html:not([data-lec-print="a4"]) .VPDoc.has-aside {
+    padding: 0 40px !important;
+    max-width: 1000px !important;
+  }
   .VPDoc .container {
     max-width: 100% !important;
     margin: 0 auto !important;
-    display: flex !important;
-    justify-content: center !important;
+    display: block !important;
   }
   .VPDoc .content,
   .VPDoc .content-container {
-    max-width: 880px !important;
+    max-width: 100% !important;
     margin: 0 auto !important;
     padding: 0 !important;
     width: 100% !important;
+  }
+  html:not([data-lec-print="a4"]) .VPDoc .content,
+  html:not([data-lec-print="a4"]) .VPDoc .content-container {
+    max-width: 880px !important;
   }
   /* 图表与矢量组件：严格防截断、居中且自适应高度 */
   figure.chart {
@@ -1110,7 +1197,45 @@ const EXPORT_STYLE = `
         display: block !important;
       }
 
-  table, tr, .wave-compare-grid, .scope-viewer {
+  .vp-doc table:not(.lec-tb-spec) {
+    display: table !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+    border-collapse: collapse !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .vp-doc table:not(.lec-tb-spec) thead {
+    display: table-header-group !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+  .vp-doc table:not(.lec-tb-spec) th,
+  .vp-doc table:not(.lec-tb-spec) td {
+    overflow-wrap: anywhere !important;
+    word-break: normal !important;
+  }
+  .vp-doc table:not(.lec-tb-spec) th:first-child,
+  .vp-doc table:not(.lec-tb-spec) td:first-child {
+    min-width: 5.2em;
+  }
+  .vp-doc table:not(.lec-tb-spec) code {
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+  }
+  .vp-doc .cite,
+  .vp-doc :not(pre, .chart-body *) > code,
+  .vp-doc div[class*="language-"],
+  details.details,
+  details.custom-block {
+    -webkit-box-decoration-break: clone !important;
+    box-decoration-break: clone !important;
+  }
+  tr, .wave-compare-grid, .scope-viewer {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
     -webkit-print-color-adjust: exact !important;
@@ -1119,8 +1244,9 @@ const EXPORT_STYLE = `
   /* 自测与折叠框优雅排版与防断页 */
   details.details,
   details.custom-block {
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
+    display: block !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
     margin: 16px 0 !important;
     padding: 12px 16px !important;
     background-color: #f8fafc !important;

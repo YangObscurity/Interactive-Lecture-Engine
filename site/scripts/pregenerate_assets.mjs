@@ -159,33 +159,46 @@ const EXPORT_CSS = `
   .VPContent.has-sidebar {
     padding-left: 0 !important;
     padding-right: 0 !important;
-    padding-top: 24px !important;
+    padding-top: 0 !important;
     margin: 0 auto !important;
     width: 100% !important;
     max-width: 100% !important;
     box-sizing: border-box !important;
+  }
+  html:not([data-lec-print="a4"]) .VPContent,
+  html:not([data-lec-print="a4"]) .VPContent.has-sidebar {
+    padding-top: 24px !important;
   }
   .VPDoc,
   .VPDoc.has-sidebar,
   .VPDoc.has-aside {
-    padding: 0 40px !important;
-    max-width: 1200px !important;
+    padding: 0 !important;
+    max-width: 100% !important;
     margin: 0 auto !important;
     width: 100% !important;
     box-sizing: border-box !important;
   }
+  html:not([data-lec-print="a4"]) .VPDoc,
+  html:not([data-lec-print="a4"]) .VPDoc.has-sidebar,
+  html:not([data-lec-print="a4"]) .VPDoc.has-aside {
+    padding: 0 40px !important;
+    max-width: 1200px !important;
+  }
   .VPDoc .container {
     max-width: 100% !important;
     margin: 0 auto !important;
-    display: flex !important;
-    justify-content: center !important;
+    display: block !important;
   }
   .VPDoc .content,
   .VPDoc .content-container {
-    max-width: 1080px !important;
+    max-width: 100% !important;
     margin: 0 auto !important;
     padding: 0 !important;
     width: 100% !important;
+  }
+  html:not([data-lec-print="a4"]) .VPDoc .content,
+  html:not([data-lec-print="a4"]) .VPDoc .content-container {
+    max-width: 1080px !important;
   }
   figure.chart {
     page-break-inside: avoid !important;
@@ -238,7 +251,45 @@ const EXPORT_CSS = `
     display: block !important;
   }
 
-  table, tr, .wave-compare-grid, .scope-viewer {
+  .vp-doc table:not(.lec-tb-spec) {
+    display: table !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+    border-collapse: collapse !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .vp-doc table:not(.lec-tb-spec) thead {
+    display: table-header-group !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+  .vp-doc table:not(.lec-tb-spec) th,
+  .vp-doc table:not(.lec-tb-spec) td {
+    overflow-wrap: anywhere !important;
+    word-break: normal !important;
+  }
+  .vp-doc table:not(.lec-tb-spec) th:first-child,
+  .vp-doc table:not(.lec-tb-spec) td:first-child {
+    min-width: 5.2em;
+  }
+  .vp-doc table:not(.lec-tb-spec) code {
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+  }
+  .vp-doc .cite,
+  .vp-doc :not(pre, .chart-body *) > code,
+  .vp-doc div[class*="language-"],
+  details.details,
+  details.custom-block {
+    -webkit-box-decoration-break: clone !important;
+    box-decoration-break: clone !important;
+  }
+  tr, .wave-compare-grid, .scope-viewer {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
     -webkit-print-color-adjust: exact !important;
@@ -247,8 +298,9 @@ const EXPORT_CSS = `
   /* 自测与折叠框优雅排版与防断页 */
   details.details,
   details.custom-block {
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
+    display: block !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
     margin: 16px 0 !important;
     padding: 12px 16px !important;
     background-color: #f8fafc !important;
@@ -352,8 +404,11 @@ async function pregenerateLecture(browser, { group, lecture, port, types }) {
   })
   await page.evaluate(() => document.fonts?.ready).catch(() => {})
 
-  // 1.5 展开所有自测折叠框，确保打印及长图中所有解析与答案可见
+  // 1.5 清理暗色/阅读/伴读分屏态，并展开所有自测折叠框，确保打印及长图中所有解析与答案可见
   await page.evaluate(() => {
+    const root = document.documentElement
+    root.classList.remove('dark', 'reading-mode', 'has-ai-split')
+    root.dataset.lecPrint = 'continuous'
     document.querySelectorAll('details:not(.chart-code)').forEach((d) => {
       d.setAttribute('open', '')
     })
@@ -388,13 +443,41 @@ async function pregenerateLecture(browser, { group, lecture, port, types }) {
   if (types.includes('continuous')) {
     const pdfFile = `${lecture}-continuous.pdf`
     const pdfPath = path.join(targetDir, pdfFile)
+    // 覆盖 print.css 默认的 A4 @page 规则，防止 pageRanges:'1' 将长卷截断在第一页
+    await page.evaluate((h) => {
+      let st = document.getElementById('__lec_continuous_page__')
+      if (!st) {
+        st = document.createElement('style')
+        st.id = '__lec_continuous_page__'
+        document.head.appendChild(st)
+      }
+      st.textContent = `
+        @page {
+          size: 1200px ${h}px !important;
+          margin: 0 !important;
+          @top-left { content: none !important; }
+          @top-center { content: none !important; }
+          @top-right { content: none !important; }
+          @bottom-left { content: none !important; }
+          @bottom-center { content: none !important; }
+          @bottom-right { content: none !important; }
+        }
+        @page :left { margin: 0 !important; @top-left { content: none !important; } }
+        @page :right { margin: 0 !important; @top-right { content: none !important; } }
+        @page :first { margin: 0 !important; }
+      `
+    }, dim.height)
     await page.pdf({
       path: pdfPath,
       width: '1200px',
       height: `${dim.height}px`,
+      preferCSSPageSize: true,
       printBackground: true,
       pageRanges: '1',
       margin: { top: '0px', bottom: '0px', left: '0px', right: '0px' },
+    })
+    await page.evaluate(() => {
+      document.getElementById('__lec_continuous_page__')?.remove()
     })
     const sz = fs.statSync(pdfPath).size
     results.continuous = { file: pdfFile, size: sz, mb: (sz / 1024 / 1024).toFixed(2) }
@@ -426,11 +509,60 @@ async function pregenerateLecture(browser, { group, lecture, port, types }) {
 
   // 6. 导出标准 A4 多页 PDF (a4)
   if (types.includes('a4')) {
-    await page.evaluate(() => {
+    const headerTitle = await page.evaluate(() => {
+      document.documentElement.dataset.lecPrint = 'a4'
       if (typeof window.__RESIZE_ALL_CHARTS__ === 'function') {
         try { window.__RESIZE_ALL_CHARTS__(660) } catch {}
       }
       window.dispatchEvent(new Event('resize'))
+      const raw =
+        document.querySelector('.lec-tb-h1, .vp-doc h1')?.textContent?.trim() ||
+        document.title ||
+        ''
+      const compact = raw.replace(/\s+/g, ' ').trim()
+      const clipped = compact.length > 46 ? `${compact.slice(0, 45)}…` : compact
+      return clipped.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    })
+    await page.addStyleTag({
+      content: `
+        @page {
+          size: A4 portrait;
+          margin: 18mm 14mm 18mm 20mm;
+          @top-left { content: ""; }
+          @top-center { content: ""; }
+          @top-right { content: ""; }
+          @bottom-left { content: ""; }
+          @bottom-right { content: ""; }
+          @bottom-center {
+            content: counter(page) " / " counter(pages);
+            font-size: 9pt;
+            color: #64748b;
+          }
+        }
+        @page :left {
+          margin-left: 14mm;
+          margin-right: 20mm;
+          @top-left {
+            content: "${headerTitle}";
+            font-size: 8.5pt;
+            color: #64748b;
+          }
+        }
+        @page :right {
+          margin-left: 20mm;
+          margin-right: 14mm;
+          @top-right {
+            content: "${headerTitle}";
+            font-size: 8.5pt;
+            color: #64748b;
+          }
+        }
+        @page :first {
+          @top-left { content: none; }
+          @top-center { content: none; }
+          @top-right { content: none; }
+        }
+      `,
     })
     await new Promise((r) => setTimeout(r, 300))
     const a4File = `${lecture}-standard-a4.pdf`
@@ -438,8 +570,9 @@ async function pregenerateLecture(browser, { group, lecture, port, types }) {
     await page.pdf({
       path: a4Path,
       format: 'A4',
+      preferCSSPageSize: true,
       printBackground: true,
-      margin: { top: '16mm', bottom: '16mm', left: '14mm', right: '14mm' },
+      margin: { top: '18mm', bottom: '18mm', left: '20mm', right: '14mm' },
     })
     const sz = fs.statSync(a4Path).size
     results.a4 = { file: a4File, size: sz, mb: (sz / 1024 / 1024).toFixed(2) }

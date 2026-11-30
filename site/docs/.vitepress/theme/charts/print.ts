@@ -51,6 +51,19 @@ export function installPrintBus(signal?: AbortSignal): void {
   window.addEventListener(
     'beforeprint',
     () => {
+      const root = document.documentElement
+      if (root.classList.contains('dark')) {
+        root.classList.remove('dark')
+        root.dataset.printWasDark = '1'
+      }
+      if (root.classList.contains('reading-mode')) {
+        root.classList.remove('reading-mode')
+        root.dataset.printWasReadingMode = '1'
+      }
+      if (root.classList.contains('has-ai-split')) {
+        root.classList.remove('has-ai-split')
+        root.dataset.printWasAiSplit = '1'
+      }
       document.querySelectorAll<HTMLDetailsElement>('details:not(.chart-code)').forEach((d) => {
         if (!d.open) {
           d.setAttribute('open', '')
@@ -64,6 +77,19 @@ export function installPrintBus(signal?: AbortSignal): void {
   window.addEventListener(
     'afterprint',
     () => {
+      const root = document.documentElement
+      if (root.dataset.printWasDark === '1') {
+        root.classList.add('dark')
+        delete root.dataset.printWasDark
+      }
+      if (root.dataset.printWasReadingMode === '1') {
+        root.classList.add('reading-mode')
+        delete root.dataset.printWasReadingMode
+      }
+      if (root.dataset.printWasAiSplit === '1') {
+        root.classList.add('has-ai-split')
+        delete root.dataset.printWasAiSplit
+      }
       document.querySelectorAll<HTMLDetailsElement>('details[data-print-auto-opened="1"]').forEach((d) => {
         d.removeAttribute('open')
         delete d.dataset.printAutoOpened
