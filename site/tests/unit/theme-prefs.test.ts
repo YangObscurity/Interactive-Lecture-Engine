@@ -287,6 +287,11 @@ describe('cross-theme button & badge contrast guards', () => {
         for (const [prop, val] of Object.entries(res.tokens)) {
           expect(document.documentElement.style.getPropertyValue(prop).toUpperCase(), `${prop} @${hue}/${lightness}`).toBe(val.toUpperCase())
         }
+        if (!res.dark) {
+          for (const prop of ['--lec-danger', '--lec-warning', '--lec-done', '--lec-done-text', '--lec-chip', '--lec-chip-text', '--lec-chip-edge', '--lec-canvas']) {
+            expect(document.documentElement.style.getPropertyValue(prop), `light omits ${prop} @${hue}/${lightness}`).toBe('')
+          }
+        }
       }
     }
     expect(passCount).toBeGreaterThan(50)
@@ -353,6 +358,18 @@ describe('cross-theme button & badge contrast guards', () => {
       expect(lightChip.layer.modes?.light?.['chip-text']).toBe('#000000')
     }
 
+    // M1 regression: --lec-chip is independent of --lec-text (inverted text must not fool chip-text guard)
+    expect(
+      validateThemeImportJson(
+        JSON.stringify({ modes: { dark: { bg: '#FFFFFF', text: '#111111', 'chip-text': '#FFFFFF' } } }),
+      ).ok,
+    ).toBe(false)
+    expect(
+      validateThemeImportJson(
+        JSON.stringify({ modes: { dark: { bg: '#FFFFFF', text: '#111111', 'chip-text': '#000000' } } }),
+      ).ok,
+    ).toBe(true)
+
     // applyThemeLayerToRoot & headScript remediate low-contrast explicit pairs and omit bad single-sided overrides
     const runBoth = (layer: Record<string, unknown>, isDark = false) => {
       document.documentElement.removeAttribute('style')
@@ -361,6 +378,7 @@ describe('cross-theme button & badge contrast guards', () => {
         onAccent: document.documentElement.style.getPropertyValue('--lec-on-accent'),
         chipText: document.documentElement.style.getPropertyValue('--lec-chip-text'),
         accent: document.documentElement.style.getPropertyValue('--lec-accent'),
+        danger: document.documentElement.style.getPropertyValue('--lec-danger'),
       }
 
       document.documentElement.removeAttribute('style')
@@ -374,14 +392,30 @@ describe('cross-theme button & badge contrast guards', () => {
         onAccent: document.documentElement.style.getPropertyValue('--lec-on-accent'),
         chipText: document.documentElement.style.getPropertyValue('--lec-chip-text'),
         accent: document.documentElement.style.getPropertyValue('--lec-accent'),
+        danger: document.documentElement.style.getPropertyValue('--lec-danger'),
       }
       document.documentElement.classList.remove('dark')
       expect(fromHead).toEqual(fromRuntime)
       return fromRuntime
     }
 
-    // White-on-white accent remediated to #000000
-    expect(runBoth({ modes: { light: { accent: '#FFFFFF', 'on-accent': '#FFFFFF' } } }).onAccent).toBe('#000000')
+    // M1 runtime parity: dark mode with inverted text still guards chip-text against default dark chip (#E2E5E9)
+    expect(
+      runBoth({ modes: { dark: { bg: '#FFFFFF', text: '#111111', 'chip-text': '#FFFFFF' } } }, true).chipText,
+    ).toBe('')
+    expect(
+      runBoth({ modes: { dark: { bg: '#FFFFFF', text: '#111111', 'chip-text': '#000000' } } }, true).chipText,
+    ).toBe('#000000')
+
+    // L1 runtime parity: dark white-on-white accent remediates to #000000 (passes dark danger #FF7B72),
+    // while light white-on-white accent strips both --lec-accent & --lec-on-accent (would break light danger #C4302B)
+    expect(runBoth({ modes: { dark: { accent: '#FFFFFF', 'on-accent': '#FFFFFF' } } }, true).onAccent).toBe('#000000')
+    const lightWhiteAccent = runBoth({ modes: { light: { accent: '#FFFFFF', 'on-accent': '#FFFFFF' } } }, false)
+    expect(lightWhiteAccent.accent).toBe('')
+    expect(lightWhiteAccent.onAccent).toBe('')
+    // Legacy light danger override that fails contrast against default light on-accent (#FFFFFF) is stripped
+    expect(runBoth({ modes: { light: { danger: '#FF7B72' } } }, false).danger).toBe('')
+
     // Light chip + white chip-text remediated to #000000
     expect(runBoth({ modes: { light: { chip: '#F5F6F3', 'chip-text': '#FFFFFF' } } }).chipText).toBe('#000000')
     // Single-sided low-contrast on-accent omitted so skin default stays active
@@ -394,6 +428,15 @@ describe('cross-theme button & badge contrast guards', () => {
     const badHex = runBoth({ modes: { light: { accent: '#12345', 'on-accent': '#00000010' } } })
     expect(badHex.accent).toBe('')
     expect(badHex.onAccent).toBe('')
+
+    // L2 coexistence: readerThemeLayer with danger + light readerCustomTint clears dark-only props on first paint
+    document.documentElement.removeAttribute('style')
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ theme: 'reader' }))
+    localStorage.setItem('vitepress-theme-appearance', 'light')
+    localStorage.setItem(STORAGE_KEYS.readerThemeLayer, JSON.stringify({ modes: { light: { danger: '#B3261E' } } }))
+    localStorage.setItem(STORAGE_KEYS.readerCustomTint, JSON.stringify({ hue: 42, lightness: 95 }))
+    new Function(headScript(RT))()
+    expect(document.documentElement.style.getPropertyValue('--lec-danger')).toBe('')
 
     // dashboardDevExtras custom bg/surface-only payload continues to pass
     const customBgOnly = validateThemeImportJson(

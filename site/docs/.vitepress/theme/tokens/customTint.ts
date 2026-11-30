@@ -492,11 +492,11 @@ export function validateThemeImportJson(rawText: string): ThemeImportOutcome {
       }
     }
     if (vals.chip !== undefined || vals['chip-text'] !== undefined) {
-      const chipHex = vals.chip ?? vals.text ?? (modeName === 'dark' ? '#E2E5E9' : READER_LIGHT_TEXT)
+      const chipHex = vals.chip ?? (modeName === 'dark' ? '#E2E5E9' : READER_LIGHT_TEXT)
       if (vals['chip-text'] === undefined && vals.chip !== undefined && parseHex(chipHex)) {
         vals['chip-text'] = contrast('#FFFFFF', chipHex) >= contrast('#000000', chipHex) ? '#FFFFFF' : '#000000'
       }
-      const chipTextHex = vals['chip-text'] ?? vals.bg ?? (modeName === 'dark' ? '#17191E' : '#FFFFFF')
+      const chipTextHex = vals['chip-text'] ?? (modeName === 'dark' ? '#17191E' : '#FFFFFF')
       if (parseHex(chipHex) && parseHex(chipTextHex)) {
         const ratio = contrast(chipTextHex, chipHex)
         if (ratio < CUSTOM_TINT_MIN_CONTRAST) {
@@ -555,25 +555,49 @@ export function applyThemeLayerToRoot(
     }
   }
   const defAcc = isDark ? '#7EA8FF' : '#2155C4'
+  const defOnAcc = isDark ? '#17191E' : '#FFFFFF'
+  const defDanger = isDark ? '#FF7B72' : '#C4302B'
   const defChip = isDark ? '#E2E5E9' : READER_LIGHT_TEXT
   const accVal = typeof values.accent === 'string' && parseHex(values.accent) ? values.accent : null
   const onVal = typeof values['on-accent'] === 'string' && parseHex(values['on-accent']) ? values['on-accent'] : null
+  let effOn = defOnAcc
   if (accVal || onVal) {
     const effAcc = accVal ?? defAcc
     if (!onVal || contrast(onVal, effAcc) < CUSTOM_TINT_MIN_CONTRAST) {
       if (accVal) {
         const derived = contrast('#FFFFFF', effAcc) >= contrast('#000000', effAcc) ? '#FFFFFF' : '#000000'
         root.style.setProperty('--lec-on-accent', derived)
+        effOn = derived
       } else {
+        root.style.removeProperty('--lec-on-accent')
+      }
+    } else {
+      effOn = onVal
+    }
+  }
+  const dangerVal = typeof values.danger === 'string' && parseHex(values.danger) ? values.danger : null
+  if (accVal || onVal || dangerVal) {
+    const effDanger = dangerVal ?? defDanger
+    if (contrast(effOn, effDanger) < CUSTOM_TINT_MIN_CONTRAST) {
+      if (dangerVal && contrast(effOn, defDanger) >= CUSTOM_TINT_MIN_CONTRAST) {
+        root.style.removeProperty('--lec-danger')
+      } else if (accVal) {
+        root.style.removeProperty('--lec-accent')
+        root.style.removeProperty('--lec-on-accent')
+        if (dangerVal && contrast(defOnAcc, dangerVal) < CUSTOM_TINT_MIN_CONTRAST) {
+          root.style.removeProperty('--lec-danger')
+        }
+      } else if (dangerVal) {
+        root.style.removeProperty('--lec-danger')
+      } else if (onVal) {
         root.style.removeProperty('--lec-on-accent')
       }
     }
   }
   const chipVal = typeof values.chip === 'string' && parseHex(values.chip) ? values.chip : null
   const chipTextVal = typeof values['chip-text'] === 'string' && parseHex(values['chip-text']) ? values['chip-text'] : null
-  const textVal = typeof values.text === 'string' && parseHex(values.text) ? values.text : null
   if (chipVal || chipTextVal) {
-    const effChip = chipVal ?? textVal ?? defChip
+    const effChip = chipVal ?? defChip
     if (!chipTextVal || contrast(chipTextVal, effChip) < CUSTOM_TINT_MIN_CONTRAST) {
       if (chipVal) {
         const derived = contrast('#FFFFFF', effChip) >= contrast('#000000', effChip) ? '#FFFFFF' : '#000000'

@@ -189,11 +189,13 @@ export function headScript(rt: ThemeRuntime): string {
     `var ap=s.getItem('vitepress-theme-appearance'),dk=d.classList.contains('dark')||ap==='dark'||((!ap||ap==='auto')&&((${JSON.stringify(rt.defaultBase === 'dark')})||(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)));` +
     `var mk=dk?'dark':(tn&&lo.modes[tn]?tn:'light'),mv=lo.modes[mk]||lo.modes.light;` +
     `if(mv&&typeof mv==='object'){var re=/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;for(var i=0;i<O.length;i++){var k=O[i],v=mv[k];if(typeof v==='string'&&re.test(v))d.style.setProperty('--lec-'+k,v)}` +
-    `var defAcc=dk?'#7EA8FF':'#2155C4',defChip=dk?'#E2E5E9':'#1F2328';` +
-    `var hasAcc=typeof mv.accent==='string'&&re.test(mv.accent),hasOn=typeof mv['on-accent']==='string'&&re.test(mv['on-accent']);` +
-    `if(hasAcc||hasOn){var effAcc=hasAcc?mv.accent:defAcc;if(!hasOn||cr2(ph(mv['on-accent']),ph(effAcc))<4.5){if(hasAcc)d.style.setProperty('--lec-on-accent',onC(effAcc));else d.style.removeProperty('--lec-on-accent')}}` +
+    `var defAcc=dk?'#7EA8FF':'#2155C4',defOnAcc=dk?'#17191E':'#FFFFFF',defDanger=dk?'#FF7B72':'#C4302B',defChip=dk?'#E2E5E9':'#1F2328';` +
+    `var hasAcc=typeof mv.accent==='string'&&re.test(mv.accent),hasOn=typeof mv['on-accent']==='string'&&re.test(mv['on-accent']),effOn=defOnAcc;` +
+    `if(hasAcc||hasOn){var effAcc=hasAcc?mv.accent:defAcc;if(!hasOn||cr2(ph(mv['on-accent']),ph(effAcc))<4.5){if(hasAcc){effOn=onC(effAcc);d.style.setProperty('--lec-on-accent',effOn)}else d.style.removeProperty('--lec-on-accent')}else effOn=mv['on-accent']}` +
+    `var hasDanger=typeof mv.danger==='string'&&re.test(mv.danger);` +
+    `if(hasAcc||hasOn||hasDanger){var effDanger=hasDanger?mv.danger:defDanger;if(cr2(ph(effOn),ph(effDanger))<4.5){if(hasDanger&&cr2(ph(effOn),ph(defDanger))>=4.5)d.style.removeProperty('--lec-danger');else if(hasAcc){d.style.removeProperty('--lec-accent');d.style.removeProperty('--lec-on-accent');if(hasDanger&&cr2(ph(defOnAcc),ph(mv.danger))<4.5)d.style.removeProperty('--lec-danger')}else if(hasDanger)d.style.removeProperty('--lec-danger');else if(hasOn)d.style.removeProperty('--lec-on-accent')}}` +
     `var hasChip=typeof mv.chip==='string'&&re.test(mv.chip),hasCT=typeof mv['chip-text']==='string'&&re.test(mv['chip-text']);` +
-    `if(hasChip||hasCT){var effChip=hasChip?mv.chip:(typeof mv.text==='string'&&re.test(mv.text)?mv.text:defChip);if(!hasCT||cr2(ph(mv['chip-text']),ph(effChip))<4.5){if(hasChip)d.style.setProperty('--lec-chip-text',onC(effChip));else d.style.removeProperty('--lec-chip-text')}}}}}}}catch(e){}` +
+    `if(hasChip||hasCT){var effChip=hasChip?mv.chip:defChip;if(!hasCT||cr2(ph(mv['chip-text']),ph(effChip))<4.5){if(hasChip)d.style.setProperty('--lec-chip-text',onC(effChip));else d.style.removeProperty('--lec-chip-text')}}}}}}}catch(e){}` +
     `try{if(s&&t==='reader'){var cr=s.getItem(${JSON.stringify(STORAGE_KEYS.readerCustomTint)});if(cr){var co=JSON.parse(cr);` +
     `if(co&&typeof co.hue==='number'&&typeof co.lightness==='number'&&isFinite(co.hue)&&isFinite(co.lightness)){` +
     `var h=((Math.round(co.hue)%360)+360)%360,l=Math.max(8,Math.min(97,Math.round(co.lightness))),cdk=l<50;` +
@@ -212,6 +214,7 @@ export function headScript(rt: ThemeRuntime): string {
     `if(cdk){var dg=sr(66,94,2,4,85,sf,4.5)||rgb(4,85,94),wn=sr(62,92,2,40,82,sf,4.5)||rgb(40,82,92),dn=sr(60,92,2,145,58,sf,4.5)||rgb(145,58,92);` +
     `d.style.setProperty('--lec-danger',hx(dg));d.style.setProperty('--lec-warning',hx(wn));d.style.setProperty('--lec-done',hx(dn));d.style.setProperty('--lec-done-text',hx(dn));` +
     `d.style.setProperty('--lec-chip',hx(tx));d.style.setProperty('--lec-chip-text',hx(bg));d.style.setProperty('--lec-chip-edge',hx(tx));d.style.setProperty('--lec-canvas',hx(bg))}` +
+    `else{for(var j=0,dkP=['danger','warning','done','done-text','chip','chip-text','chip-edge','canvas'];j<dkP.length;j++)d.style.removeProperty('--lec-'+dkP[j])}` +
     `d.style.colorScheme=cdk?'dark':'light'}}}}}catch(e){}})()`
   )
 }

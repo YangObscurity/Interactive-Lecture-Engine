@@ -189,33 +189,46 @@ test.describe('Cross-theme button & badge contrast', () => {
     })
   }
 
-  for (const pageMode of ['light', 'dark'] as const) {
-    test(`PageLook .pv-danger-pill meets >= 4.5:1 on paper and dark swatches in ${pageMode} page mode`, async ({
-      page,
-      pageErrors,
-    }) => {
-      await mockAdminSession(page)
-      await useTheme(page, 'datasheet', pageMode)
+  for (const outerTheme of ['datasheet', 'reader'] as const) {
+    for (const pageMode of ['light', 'dark'] as const) {
+      test(`PageLook .pv-danger-pill meets >= 4.5:1 on paper and dark swatches in ${outerTheme} ${pageMode} page mode`, async ({
+        page,
+        pageErrors,
+      }) => {
+        await mockAdminSession(page)
+        await useTheme(page, outerTheme, pageMode)
 
-      await page.goto('/dashboard#look:theme', { waitUntil: 'domcontentloaded' })
-      await page.waitForSelector('html[data-hydrated="1"]')
-      await page.waitForSelector('.lec-dashboard[data-dashboard-ready="1"]')
+        await page.goto('/dashboard#look:theme', { waitUntil: 'domcontentloaded' })
+        await page.waitForSelector('html[data-hydrated="1"]')
+        await page.waitForSelector('.lec-dashboard[data-dashboard-ready="1"]')
 
-      for (const baseId of ['paper', 'dark'] as const) {
-        const swatch = page.locator(`[data-look-bases] [data-base="${baseId}"]`)
-        await expect(swatch).toBeVisible()
-        await swatch.click()
+        await expect(page.locator('html')).toHaveAttribute('data-lec-theme', outerTheme)
+        await expect(page.locator('html')).toHaveClass(pageMode === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/)
 
-        const pill = page.locator('[data-look-mini-preview] .pv-danger-pill')
-        await expect(pill).toBeVisible()
-        const res = await renderedContrast(pill)
-        expect(
-          res.ratio,
-          `PageLook ${pageMode} page + ${baseId} swatch .pv-danger-pill (${res.fg} on ${res.bg})`,
-        ).toBeGreaterThanOrEqual(4.5)
-      }
+        const results: Record<'paper' | 'dark', { ratio: number; fg: string; bg: string }> = {
+          paper: { ratio: 0, fg: '', bg: '' },
+          dark: { ratio: 0, fg: '', bg: '' },
+        }
+        for (const baseId of ['paper', 'dark'] as const) {
+          const swatch = page.locator(`[data-look-bases] [data-base="${baseId}"]`)
+          await expect(swatch).toBeVisible()
+          await swatch.click()
 
-      expect(pageErrors).toEqual([])
-    })
+          const pill = page.locator('[data-look-mini-preview] .pv-danger-pill')
+          await expect(pill).toBeVisible()
+          const res = await renderedContrast(pill)
+          expect(
+            res.ratio,
+            `PageLook ${outerTheme}/${pageMode} page + ${baseId} swatch .pv-danger-pill (${res.fg} on ${res.bg})`,
+          ).toBeGreaterThanOrEqual(4.5)
+          results[baseId] = res
+        }
+        expect(results.paper.bg, `PageLook ${outerTheme}/${pageMode} paper vs dark danger pill bg`).not.toBe(
+          results.dark.bg,
+        )
+
+        expect(pageErrors).toEqual([])
+      })
+    }
   }
 })
