@@ -587,10 +587,13 @@ export function applyThemeLayerToRoot(
         if (dangerVal && contrast(defOnAcc, dangerVal) < CUSTOM_TINT_MIN_CONTRAST) {
           root.style.removeProperty('--lec-danger')
         }
-      } else if (dangerVal) {
-        root.style.removeProperty('--lec-danger')
       } else if (onVal) {
         root.style.removeProperty('--lec-on-accent')
+        if (dangerVal && contrast(defOnAcc, dangerVal) < CUSTOM_TINT_MIN_CONTRAST) {
+          root.style.removeProperty('--lec-danger')
+        }
+      } else if (dangerVal) {
+        root.style.removeProperty('--lec-danger')
       }
     }
   }

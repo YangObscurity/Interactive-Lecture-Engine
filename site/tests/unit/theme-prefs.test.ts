@@ -415,6 +415,13 @@ describe('cross-theme button & badge contrast guards', () => {
     expect(lightWhiteAccent.onAccent).toBe('')
     // Legacy light danger override that fails contrast against default light on-accent (#FFFFFF) is stripped
     expect(runBoth({ modes: { light: { danger: '#FF7B72' } } }, false).danger).toBe('')
+    // M1 R3 regression: paired failing on-accent + danger without accent strips BOTH --lec-on-accent and --lec-danger
+    const lightOnDanger = runBoth({ modes: { light: { 'on-accent': '#D8D8D8', danger: '#D8D8D8' } } }, false)
+    expect(lightOnDanger.onAccent).toBe('')
+    expect(lightOnDanger.danger).toBe('')
+    const darkOnDanger = runBoth({ modes: { dark: { 'on-accent': '#3D3D3D', danger: '#505050' } } }, true)
+    expect(darkOnDanger.onAccent).toBe('')
+    expect(darkOnDanger.danger).toBe('')
 
     // Light chip + white chip-text remediated to #000000
     expect(runBoth({ modes: { light: { chip: '#F5F6F3', 'chip-text': '#FFFFFF' } } }).chipText).toBe('#000000')
