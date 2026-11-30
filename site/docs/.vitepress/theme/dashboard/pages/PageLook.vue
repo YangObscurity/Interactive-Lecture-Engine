@@ -194,6 +194,7 @@ const miniPreviewStyle = computed(() => {
     '--lec-text': p.text,
     '--lec-text-muted': p['text-muted'],
     '--lec-accent': p.accent,
+    '--lec-on-accent': p['on-accent'],
     '--lec-danger': p.danger,
     '--lec-border': currentBorderHex.value,
   }
@@ -208,6 +209,7 @@ function skinCardStyle(skin: string): Record<string, string> {
     '--lec-text': p.text,
     '--lec-text-muted': p['text-muted'],
     '--lec-accent': p.accent,
+    '--lec-on-accent': p['on-accent'],
     '--lec-danger': p.danger,
     '--lec-border': p.border,
   }

@@ -441,14 +441,14 @@ onBeforeUnmount(() => unregister?.())
 
             <div v-if="isDev" class="db-btns" style="margin-top: 8px">
               <button type="button" class="db-btn sm" :data-server-discover="s.id" @click="say(t('dsh.tl.manageWhy'))">{{ t('dsh.tl.srvDiscover') }}</button>
-              <button type="button" class="db-btn sm db-btn-danger" :data-server-delete="s.id" @click="promptDeleteServer(s)">{{ t('dsh.tl.srvDelete') }}</button>
+              <button type="button" class="db-btn sm danger" :data-server-delete="s.id" @click="promptDeleteServer(s)">{{ t('dsh.tl.srvDelete') }}</button>
             </div>
 
             <div v-if="confirmDeleteId === s.id" class="db-srv-confirm" :data-server-delete-confirm="s.id">
               <p><b>{{ t('dsh.tl.srvDeleteConfirm', { name: s.name }) }}</b></p>
               <p class="db-muted db-small">{{ t('dsh.tl.srvDeleteConfirmBody') }}</p>
               <div class="db-btns" style="margin-top: 8px">
-                <button type="button" class="db-btn sm db-btn-danger" :data-server-delete-yes="s.id" @click="confirmDeleteServer(s.id)">{{ t('dsh.tl.srvDeleteYes') }}</button>
+                <button type="button" class="db-btn sm danger" :data-server-delete-yes="s.id" @click="confirmDeleteServer(s.id)">{{ t('dsh.tl.srvDeleteYes') }}</button>
                 <button type="button" class="db-btn sm" :data-server-delete-no="s.id" @click="confirmDeleteId = null">{{ t('dsh.tl.srvDeleteNo') }}</button>
               </div>
             </div>

@@ -342,7 +342,7 @@ onMounted(() => {
             target="_blank"
             rel="noopener noreferrer"
           >{{ t('lecture.fig.openOriginal') }}</a>
-          <button type="button" class="db-btn db-btn-primary" @click="openInFullViewer">
+          <button type="button" class="db-btn primary" @click="openInFullViewer">
             {{ t('dashboard.gallery.viewFullscreen') }}
           </button>
         </footer>
@@ -390,21 +390,6 @@ onMounted(() => {
 .db-stat-value {
   font-size: 1.45rem;
   font-family: var(--lec-font-mono);
-}
-.db-btn {
-  padding: 0.45rem 0.9rem;
-  border-radius: var(--lec-radius-1);
-  border: 1px solid var(--lec-border);
-  background: var(--lec-bg);
-  color: var(--lec-text);
-  font-size: 0.88rem;
-  text-decoration: none;
-  cursor: pointer;
-}
-.db-btn-primary {
-  background: var(--lec-accent);
-  color: var(--lec-on-accent);
-  border-color: var(--lec-accent);
 }
 .db-gal-stats {
   margin: var(--lec-space-4) 0;
