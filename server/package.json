@@ -27,19 +27,19 @@
     "config:check": "tsx scripts/config.ts --check"
   },
   "dependencies": {
-    "@ai-sdk/mcp": "2.0.93",
-    "@ai-sdk/openai": "4.0.111",
-    "@electric-sql/pglite": "0.5.16",
-    "@hono/node-server": "^2.1.9",
+    "@ai-sdk/mcp": "2.0.106",
+    "@ai-sdk/openai": "4.0.125",
+    "@electric-sql/pglite": "0.6.1",
+    "@hono/node-server": "^2.1.11",
     "@modelcontextprotocol/hono": "2.0.2",
     "@modelcontextprotocol/server": "2.4.0",
-    "ai": "7.0.165",
-    "hono": "^4.13.19",
+    "ai": "7.0.183",
+    "hono": "^4.13.23",
     "pg": "^8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@electric-sql/pglite-socket": "0.2.19",
+    "@electric-sql/pglite-socket": "0.3.1",
     "@eslint/js": "^9.39.5",
     "@types/node": "^22.20.5",
     "@types/pg": "^8.23.1",
@@ -47,7 +47,7 @@
     "eslint": "^9.39.5",
     "tsx": "^4.23.15",
     "typescript": "~5.9.3",
-    "typescript-eslint": "^8.72.2",
+    "typescript-eslint": "^8.74.0",
     "vitest": "^3.2.7"
   }
 }
