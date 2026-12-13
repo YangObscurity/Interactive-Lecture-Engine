@@ -96,3 +96,27 @@
   --lec-dist-md: 4px;
   --lec-dist-lg: 10px;
 }
+
+/* home page "ready to start" module (HomeReadyNodes.vue): sharp filter chips, heavy-ruled card tops, square category marks */
+[data-lec-theme='datasheet'] .hrn-section .hrn-filter-btn {
+  border-radius: 1px;
+}
+[data-lec-theme='datasheet'] .hrn-section .hrn-card {
+  border-left-width: var(--lec-line-hair);
+  border-left-color: var(--lec-border);
+  border-top: var(--lec-line-heavy) solid var(--lec-text);
+  border-radius: 0 0 var(--lec-radius-1) var(--lec-radius-1);
+}
+[data-lec-theme='datasheet'] .hrn-section .hrn-card:hover {
+  border-color: var(--lec-accent);
+  border-top-color: var(--lec-text);
+}
+[data-lec-theme='datasheet'] .hrn-section .hrn-cat-mark {
+  display: inline-block;
+}
+[data-lec-theme='datasheet'] .hrn-section .hrn-card-foot {
+  border-top-style: solid;
+}
+[data-lec-theme='datasheet'] .hrn-section .hrn-empty {
+  border-radius: var(--lec-radius-1);
+}

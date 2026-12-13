@@ -25,6 +25,7 @@ import type { AtlasPreset } from './map/atlas/model.ts'
 const CanvasMap = defineAsyncComponent(() => import('./map/canvas/CanvasMap.vue'))
 import { LecSlot } from './slots'
 import type { GroupCardProps } from './slots'
+import HomeReadyNodes from './home/HomeReadyNodes.vue'
 import { useProgress } from './progress/useProgress'
 import { lectureOfPath } from '../curriculum/data.ts'
 import { useT } from '../i18n/useT.ts'
@@ -244,7 +245,7 @@ watch(access.version, (v) => {
 </script>
 
 <template>
-  <div class="home-body" :data-home-ready="homeReady ? '1' : undefined" :data-home-settled="homeReady && graphSettled && progress.ready.value ? '1' : undefined">
+  <div class="home-body" :data-home-ready="homeReady ? '1' : undefined" :data-home-settled="homeReady && graphSettled && progress.ready.value && curriculum.loaded.value ? '1' : undefined">
     <!-- 首页顶部全景视效与愿景核心 (Hero Hub Header) -->
     <header class="hb-hero-hub">
       <h1 v-if="heroTitle" class="hub-title">
@@ -348,6 +349,12 @@ watch(access.version, (v) => {
         </a>
       </div>
     </section>
+
+    <HomeReadyNodes
+      :curriculum="curData"
+      :status-of="progress.statusOf"
+      :progress-ready="progress.ready.value"
+    />
   </div>
 </template>
 
