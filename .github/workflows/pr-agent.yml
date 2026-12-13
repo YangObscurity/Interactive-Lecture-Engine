@@ -58,7 +58,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.allowed == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     permissions:
       contents: read
       issues: write
@@ -74,7 +74,8 @@ jobs:
           CONFIG__MODEL: openai/cline-pass/deepseek-v4.1-flash
           CONFIG__MODEL_WEAK: openai/cline-pass/deepseek-v4.1-flash
           CONFIG__MODEL_REASONING: openai/cline-pass/deepseek-v4.1-flash
-          CONFIG__FALLBACK_MODELS: '["openai/cline-pass/deepseek-v4.1-flash-1017", "openai/cline-pass/mimo-v2.6-flash"]'
+          CONFIG__FALLBACK_MODELS: '["openai/cline-pass/deepseek-v4-flash", "openai/cline-pass/qwen3.8-max", "openai/cline-pass/glm-5.3-flash"]'
+          CONFIG__AI_TIMEOUT: '240'
           CONFIG__CUSTOM_MODEL_MAX_TOKENS: '256000'
           CONFIG__MAX_MODEL_TOKENS: '256000'
           CONFIG__RESPONSE_LANGUAGE: 'zh-CN'
