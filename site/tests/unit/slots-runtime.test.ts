@@ -233,4 +233,134 @@ describe('<LecSlot>', () => {
     warn.mockRestore()
     w.unmount()
   })
+
+  it('deferred slots (not in staticImpls) render null on SSR without loading, then load and render reactively in browser', async () => {
+    const loads: string[] = []
+    const gates = new Map<string, () => void>()
+    const DEF_PANEL = pad('default-panel')
+    const DS_PANEL = pad('ds-panel')
+    const runtime = createSlotRuntime({
+      defaultTheme: 'reader',
+      table: {
+        reader: {
+          SearchPanel: {
+            impl: 'default',
+            load: () => {
+              loads.push('reader')
+              return new Promise<Component>((resolve) => gates.set('reader', () => resolve(DEF_PANEL)))
+            },
+          },
+        },
+        datasheet: {
+          SearchPanel: {
+            impl: 'datasheet',
+            load: () => {
+              loads.push('datasheet')
+              return Promise.resolve(DS_PANEL)
+            },
+          },
+        },
+      },
+      staticImpls: {},
+    })
+    const LecSlot = createLecSlot(runtime)
+
+    // SSR: returns empty without triggering load
+    const origDoc = globalThis.document
+    vi.stubGlobal('document', undefined)
+    try {
+      const ssrHtml = await renderToString(h(LecSlot as unknown as Component, { name: 'SearchPanel' }))
+      expect(ssrHtml).toBe('<!---->')
+      expect(loads).toEqual([])
+    } finally {
+      vi.stubGlobal('document', origDoc)
+    }
+
+    // Client mount: starts loading once, returns null until resolved, then renders
+    const w = mountSlot(LecSlot, { name: 'SearchPanel', ...props })
+    expect(w.find('[data-slot="SearchPanel"]').exists()).toBe(false)
+    expect(loads).toEqual(['reader'])
+
+    gates.get('reader')?.()
+    await flushPromises()
+    await nextTick()
+    expect(w.get('[data-slot="SearchPanel"]').attributes('data-slot-impl')).toBe('default')
+    expect(w.get('[data-slot="SearchPanel"]').attributes('data-shape')).toBe('default-panel')
+
+    // Live theme switch loads datasheet SearchPanel
+    setTheme('datasheet')
+    await flushPromises()
+    await nextTick()
+    expect(w.get('[data-slot="SearchPanel"]').attributes('data-slot-impl')).toBe('datasheet')
+    expect(loads).toEqual(['reader', 'datasheet'])
+    w.unmount()
+  })
+
+  it('preload() warms a deferred slot and non-default theme fonts are tracked in whenSettled()', async () => {
+    document.head.querySelectorAll('link[data-lec-theme-font]').forEach((el) => el.remove())
+    const loadedCalls: string[] = []
+    let releaseFont!: () => void
+    const runtime = createSlotRuntime({
+      defaultTheme: 'reader',
+      table: {
+        reader: {
+          SearchPanel: {
+            impl: 'default',
+            load: () => {
+              loadedCalls.push('SearchPanel')
+              return Promise.resolve(DEFAULT_IMPL)
+            },
+          },
+        },
+      },
+      staticImpls: {},
+      themeFontUrls: {
+        reader: [],
+        datasheet: ['/assets/font-a.css', '/assets/font-b.css'],
+      },
+      loadFontStylesheet: (theme, url) => {
+        loadedCalls.push(`font:${theme}:${url}`)
+        if (url.endsWith('font-b.css')) {
+          return new Promise<void>((resolve) => {
+            releaseFont = resolve
+          })
+        }
+        return Promise.resolve()
+      },
+    })
+
+    runtime.preload?.('SearchPanel')
+    await runtime.whenSettled()
+    expect(loadedCalls).toContain('SearchPanel')
+
+    setTheme('datasheet')
+    const stop = runtime.start()
+    let settled = false
+    const p = runtime.whenSettled().then(() => {
+      settled = true
+    })
+    await flushPromises()
+    expect(loadedCalls).toContain('font:datasheet:/assets/font-a.css')
+    expect(loadedCalls).toContain('font:datasheet:/assets/font-b.css')
+    expect(settled).toBe(false)
+    releaseFont()
+    await p
+    expect(settled).toBe(true)
+    stop()
+
+    // Default DOM font loader path (simulated happy-dom) appends <link data-lec-theme-font> without hanging
+    const domRuntime = createSlotRuntime({
+      defaultTheme: 'reader',
+      table: {},
+      staticImpls: {},
+      themeFontUrls: { datasheet: ['data:text/css,'] },
+    })
+    setTheme('datasheet')
+    const stopDom = domRuntime.start()
+    await domRuntime.whenSettled()
+    const link = document.head.querySelector<HTMLLinkElement>('link[data-lec-theme-font="datasheet"]')
+    expect(link?.getAttribute('href')).toBe('data:text/css,')
+    stopDom()
+    document.head.querySelectorAll('link[data-lec-theme-font]').forEach((el) => el.remove())
+  })
 })

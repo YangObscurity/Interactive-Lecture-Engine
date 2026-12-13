@@ -14,6 +14,9 @@
 import { ref, type Ref } from 'vue'
 import { BRANDING } from '../../../site.config.mts'
 import { currentLang, translate } from '../../../i18n/index.ts'
+import { accessVersion } from '../../access/store'
+import { subscribeSession, type SessionState } from '../../auth/session'
+import { ReclaimablePool, reclamationManager, type ReclaimableAdapter, type TrimMode } from '../../core/reclamation'
 import { aiState } from './aiState'
 import { showMessageToast } from './toast'
 import {
@@ -33,6 +36,8 @@ export interface SessionRepoLike {
   getMessages(sessionId: string): Promise<AiMessage[]>
   appendMessage(params: AppendMessageParams): Promise<AiMessage>
   clearSessions(lectureId: string): Promise<boolean>
+  memoryStats?(): { entries: number; approxBytes: number }
+  clearMemoryFallback?(): number
 }
 
 export interface TurnSnapshot {
@@ -97,23 +102,56 @@ export interface CompanionSessionStore {
   clearLecture(lectureId: string): Promise<void>
 }
 
+export interface SessionStoreOptions {
+  purgeOnFirstLoad?: boolean
+  maxEntries?: number
+  registerPool?: boolean
+  subscribeSession?: (listener: (s: SessionState) => void) => () => void
+  now?: () => number
+}
+
+interface SessionPoolEntry {
+  persisted: boolean
+  conversationId?: string
+}
+
+const DEFAULT_SESSION_POOL_CAP = 50
+
 export function createSessionStore(
   repo: SessionRepoLike = neonRepository,
-  options: { purgeOnFirstLoad?: boolean } = {}
+  options: SessionStoreOptions = {}
 ): CompanionSessionStore {
   const activeSessionId = ref<string>('')
   const activeLectureId = ref<string>('')
   const sessions = ref<AiSession[]>([])
   const draftSession = ref<AiSession | null>(null)
 
-  const persistedSessionIds = new Set<string>()
-  const conversationIds = new Map<string, string>()
+  const maxEntries = options.maxEntries ?? DEFAULT_SESSION_POOL_CAP
+  const sessionPool = new ReclaimablePool<string, SessionPoolEntry>({
+    id: 'ai.sessions',
+    maxEntries,
+    sizeOf: (v, k) => (k.length + (v.conversationId?.length ?? 0)) * 2,
+    now: options.now,
+  })
+  sessionPool.setAccessEpoch(accessVersion())
 
   let pendingExplicitSession: AiSession | null = null
   let currentTurnId = 0
   let abortedTurnId = 0
   let abortStreamCallback: (() => void) | null = null
   let initialPurgeDone = options.purgeOnFirstLoad === false
+  let lastOwnerKey: string | null = null
+
+  function isPersistedSession(sessionId: string): boolean {
+    if (!sessionId) return false
+    return sessionPool.get(sessionId)?.persisted === true
+  }
+
+  function markPersistedSession(sessionId: string): void {
+    if (!sessionId) return
+    const prev = sessionPool.peek(sessionId)
+    sessionPool.set(sessionId, { persisted: true, conversationId: prev?.conversationId })
+  }
 
   function syncGlobalSessionId(id: string): void {
     activeSessionId.value = id
@@ -131,14 +169,81 @@ export function createSessionStore(
     }
   }
 
+  function ownerKeyOf(s: SessionState): string | null {
+    if (s.status === 'authenticated') return `user:${s.user.id}`
+    if (s.status === 'anonymous' && s.source === 'server') return 'anon'
+    return null
+  }
+
+  function clearForOwnerSwitch(): void {
+    abortActiveStream()
+    sessionPool.clear('access')
+    sessions.value = []
+    draftSession.value = null
+    pendingExplicitSession = null
+    syncGlobalSessionId('')
+    repo.clearMemoryFallback?.()
+  }
+
+  const shouldRegisterPool = options.registerPool ?? repo === neonRepository
+  const subSession = options.subscribeSession ?? (shouldRegisterPool ? subscribeSession : undefined)
+  if (subSession) {
+    subSession((s) => {
+      const nextOwner = ownerKeyOf(s)
+      if (nextOwner === null) return
+      if (lastOwnerKey !== null && nextOwner !== lastOwnerKey) {
+        clearForOwnerSwitch()
+      }
+      lastOwnerKey = nextOwner
+    })
+  }
+
+  if (shouldRegisterPool) {
+    const adapter: ReclaimableAdapter = {
+      id: 'ai.sessions',
+      stats: () => {
+        const base = sessionPool.stats()
+        const fb = repo.memoryStats?.() ?? { entries: 0, approxBytes: 0 }
+        return {
+          ...base,
+          approxBytes: base.approxBytes + fb.approxBytes,
+          memoryFallbackEntries: fb.entries,
+          memoryFallbackBytes: fb.approxBytes,
+        }
+      },
+      trim(mode: TrimMode): number {
+        if (mode === 'all' || mode === 'access') {
+          const cleared = sessionPool.clear(mode === 'access' ? 'access' : 'trim')
+          const fbCleared = repo.clearMemoryFallback?.() ?? 0
+          return cleared + fbCleared
+        }
+        if (mode === 'idle') {
+          return sessionPool.pruneExpired() + sessionPool.trimTo(Math.min(10, maxEntries), 'trim')
+        }
+        return sessionPool.pruneExpired()
+      },
+      onAccessChange(nextEpoch: number): void {
+        sessionPool.setAccessEpoch(nextEpoch)
+        clearForOwnerSwitch()
+      },
+    }
+    reclamationManager.register(adapter)
+  }
+
   function getConversationId(sessionId: string): string {
-    return conversationIds.get(sessionId) || ''
+    return sessionPool.get(sessionId)?.conversationId || ''
   }
 
   function setConversationId(sessionId: string, convId: string): void {
     if (!sessionId) return
-    if (convId) conversationIds.set(sessionId, convId)
-    else conversationIds.delete(sessionId)
+    const prev = sessionPool.peek(sessionId)
+    if (convId) {
+      sessionPool.set(sessionId, { persisted: prev?.persisted ?? false, conversationId: convId })
+    } else if (prev?.persisted) {
+      sessionPool.set(sessionId, { persisted: true })
+    } else {
+      sessionPool.delete(sessionId)
+    }
   }
 
   function markExplicitSelection(sess: AiSession): void {
@@ -166,7 +271,7 @@ export function createSessionStore(
     const list = await repo.getSessions(normalized)
     sessions.value = list
     for (const s of list) {
-      persistedSessionIds.add(s.id)
+      markPersistedSession(s.id)
     }
 
     // Preserve explicit cross-lecture selection (FE-008)
@@ -197,7 +302,7 @@ export function createSessionStore(
     }
     draftSession.value = null
     syncGlobalSessionId(sessionId)
-    persistedSessionIds.add(sessionId)
+    markPersistedSession(sessionId)
     return repo.getMessages(sessionId)
   }
 
@@ -215,7 +320,7 @@ export function createSessionStore(
       updated_at: now,
     }
     draftSession.value = draft
-    conversationIds.delete(id)
+    setConversationId(id, '')
     syncGlobalSessionId(id)
     return draft
   }
@@ -241,7 +346,7 @@ export function createSessionStore(
       sessId = id
       syncGlobalSessionId(id)
       isDraft = true
-    } else if (!persistedSessionIds.has(sessId)) {
+    } else if (!isPersistedSession(sessId)) {
       isDraft = true
     }
 
@@ -279,14 +384,14 @@ export function createSessionStore(
 
     const sessId = snapshot.sessionId
     try {
-      if (!persistedSessionIds.has(sessId)) {
+      if (!isPersistedSession(sessId)) {
         const created = await repo.createSession({
           id: sessId,
           lecture_id: snapshot.lectureId,
           group_id: snapshot.groupId,
           title: sessionTitle,
         })
-        persistedSessionIds.add(created.id)
+        markPersistedSession(created.id)
         sessions.value = [created, ...sessions.value.filter((s) => s.id !== created.id)]
         draftSession.value = null
       } else {
@@ -298,7 +403,7 @@ export function createSessionStore(
       }
 
       if (conversationId) {
-        conversationIds.set(sessId, conversationId)
+        setConversationId(sessId, conversationId)
       }
 
       // Incremental save: persist only the completed turn's user + assistant messages (FE-007)

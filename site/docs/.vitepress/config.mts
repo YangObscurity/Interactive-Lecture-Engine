@@ -24,7 +24,8 @@ import { buildCurriculumFromDisk } from './curriculum/node.mts'
 import type { CurriculumBuild } from './curriculum/data.ts'
 import { conceptLinkPlugin } from './plugins/conceptLinkPlugin.mts'
 import { cjkEmphasisPlugin } from './plugins/cjkEmphasisPlugin.ts'
-import { conceptsVitePlugin, writeConceptDistAssets, writeConceptToolsDist } from './plugins/conceptsPlugin.mts'
+import { conceptsVitePlugin, serializeConceptDistAssets, writeConceptDistAssets, writeConceptToolsDist } from './plugins/conceptsPlugin.mts'
+import type { LectureToolSource } from './concepts/toolFiles.mts'
 import {
   buildBacklinkPayloadsByTier,
   buildGraphFromRecords,
@@ -37,7 +38,7 @@ import {
   tierOfPagePath,
 } from './concepts/node.mts'
 import { conceptPanelsOf, type ConceptGraph } from './concepts/graph.ts'
-import { countConceptSources, hasUnverifiedMarkers, parseConceptMarkdown } from './concepts/frontmatter.ts'
+import { countConceptSources, hasUnverifiedMarkers, parseConceptMarkdown, type ConceptRelatedLecture } from './concepts/frontmatter.ts'
 import { resolveConceptTier } from './concepts/access.ts'
 import { tierBasePath } from './access/tiers.ts'
 
@@ -72,6 +73,12 @@ const figureGroupDirs = Array.from(new Set(GROUPS.map((g) => g.dir)))
 const groupIdByDir = new Map(GROUPS.map((g) => [g.dir, g.id]))
 const builtGroupIds = new Set(GROUPS.map((g) => g.id))
 
+interface ConceptLookupEntry {
+  slug: string
+  tier: string
+  isDraft: boolean
+}
+
 function resolveConceptLookupMap() {
   const recs = loadConceptRecords({
     content: contentPaths,
@@ -81,51 +88,86 @@ function resolveConceptLookupMap() {
     isDev: !isProductionBuild,
     localeKeys: v2LocaleKeys,
   })
-  const bySlug = new Map<string, (typeof recs)[number]>()
+  const bySlug = new Map<string, ConceptLookupEntry>()
   const filteredOut = filteredOutSlugs(recs)
   for (const r of recs) {
     if (r.locale !== 'root' || r.drop) continue
     // Prefer published unless viewing/linking only draft in dev
     const existing = bySlug.get(r.slug)
     if (!existing || (existing.isDraft && !r.isDraft)) {
-      bySlug.set(r.slug, r)
+      bySlug.set(r.slug, { slug: r.slug, tier: r.tier, isDraft: r.isDraft })
     }
   }
   return { recs, bySlug, filteredOut }
 }
 
-const buildConceptsSnapshot = resolveConceptLookupMap()
-const conceptRewrites: Record<string, string> = {}
-if (isProductionBuild) {
-  for (const rec of buildConceptsSnapshot.recs) {
+interface ProdConceptBuildState {
+  rewrites: Record<string, string>
+  lookup: { bySlug: Map<string, ConceptLookupEntry>; filteredOut: Set<string> }
+  conceptGraph: ConceptGraph
+  inlineBacklinks: Map<string, ConceptRelatedLecture[]>
+  distAssets: Map<string, string> | null
+  lectureToolMeta: LectureToolSource[] | null
+}
+
+function initProductionConceptBuildState(): ProdConceptBuildState {
+  const snap = resolveConceptLookupMap()
+  const conceptCheck = runConceptChecks(snap.recs)
+  if (conceptCheck.errors.length > 0) {
+    throw new Error(`[concepts] ${conceptCheck.errors.length} concept error(s):\n${conceptCheck.errors.map((e) => `  ${e}`).join('\n')}`)
+  }
+
+  const rewrites: Record<string, string> = {}
+  for (const rec of snap.recs) {
     if (rec.isDraft || rec.drop) continue
     if (rec.tier !== accessPlan.inlineTier) {
       const prefix = rec.locale === 'root' ? '' : `${rec.locale}/`
-      conceptRewrites[rec.relDocsPath] = `${prefix}${tierBasePath(rec.tier).slice(1)}/concepts/${rec.slug}.md`
+      rewrites[rec.relDocsPath] = `${prefix}${tierBasePath(rec.tier).slice(1)}/concepts/${rec.slug}.md`
     }
+  }
+
+  // Scan lectures once in a local scope so raw markdown strings are released immediately after indexing.
+  const lecturesScan = scanLectureFiles({
+    content: contentPaths,
+    groups: GROUPS,
+    localeKeys: v2LocaleKeys,
+    accessPlan,
+  })
+  const allBacklinks = computeConceptBacklinks(lecturesScan)
+  const inlineBacklinks = buildBacklinkPayloadsByTier(allBacklinks, accessPlan).inlineBySlug
+  const distAssets = serializeConceptDistAssets({ records: snap.recs, backlinks: allBacklinks, accessPlan })
+  const rootLectures = rootLocaleLectures(lecturesScan, v2LocaleKeys, accessPlan)
+  const conceptGraph = buildGraphFromRecords(snap.recs, rootLectures)
+  const lectureToolMeta: LectureToolSource[] = rootLectures.map((l) => ({
+    absPath: l.absPath,
+    relDocsPath: l.relDocsPath,
+    urlPath: l.urlPath,
+    groupId: l.groupId,
+    tier: l.tier,
+    code: l.code,
+    title: l.title,
+  }))
+
+  return {
+    rewrites,
+    lookup: { bySlug: snap.bySlug, filteredOut: snap.filteredOut },
+    conceptGraph,
+    inlineBacklinks,
+    distAssets,
+    lectureToolMeta,
   }
 }
 
-const initialLecturesScan = scanLectureFiles({
-  content: contentPaths,
-  groups: GROUPS,
-  localeKeys: v2LocaleKeys,
-  accessPlan,
-})
-const inlineBacklinksAtConfig = buildBacklinkPayloadsByTier(
-  computeConceptBacklinks(initialLecturesScan),
-  accessPlan,
-).inlineBySlug
+const prodConceptState: ProdConceptBuildState | null = isProductionBuild ? initProductionConceptBuildState() : null
+const conceptRewrites: Record<string, string> = prodConceptState?.rewrites ?? {}
 
-// Concept checks (related, duplicate names, concept links inside concept pages): errors stop a production build and are
-// printed by `vitepress dev`. The warning (a concept named in another concept's prose without a link) is listed by
-// `npm run check:figures`, not here.
-{
-  const conceptCheck = runConceptChecks(buildConceptsSnapshot.recs)
+// Concept checks (related, duplicate names, concept links inside concept pages): errors stop a production build (handled
+// inside initProductionConceptBuildState) and are printed by `vitepress dev`. The warning (a concept named in another
+// concept's prose without a link) is listed by `npm run check:figures`, not here.
+if (!isProductionBuild) {
+  const conceptCheck = runConceptChecks(resolveConceptLookupMap().recs)
   if (conceptCheck.errors.length > 0) {
-    const message = `[concepts] ${conceptCheck.errors.length} concept error(s):\n${conceptCheck.errors.map((e) => `  ${e}`).join('\n')}`
-    if (isProductionBuild) throw new Error(message)
-    console.error(message)
+    console.error(`[concepts] ${conceptCheck.errors.length} concept error(s):\n${conceptCheck.errors.map((e) => `  ${e}`).join('\n')}`)
   }
 }
 
@@ -144,14 +186,9 @@ const partialBuildDeadLinkRule: NonNullable<UserConfig['ignoreDeadLinks']> =
         },
       ]
 
-let conceptGraphAtConfig: ConceptGraph | null = null
 function conceptGraphFor(slug: string, isDraft: boolean): ConceptGraph {
-  if (isProductionBuild) {
-    conceptGraphAtConfig ??= buildGraphFromRecords(
-      buildConceptsSnapshot.recs,
-      rootLocaleLectures(initialLecturesScan, v2LocaleKeys, accessPlan),
-    )
-    return conceptGraphAtConfig
+  if (prodConceptState) {
+    return prodConceptState.conceptGraph
   }
   const live = resolveConceptLookupMap()
   const lectures = rootLocaleLectures(
@@ -368,7 +405,7 @@ export default async () =>
         }
       }
 
-      if (!isProductionBuild) {
+      if (!prodConceptState) {
         const liveLectures = scanLectureFiles({
           content: contentPaths,
           groups: GROUPS,
@@ -383,7 +420,7 @@ export default async () =>
           count: b.count,
         }))
       } else {
-        fm.conceptBacklinks = inlineBacklinksAtConfig.get(slug) ?? []
+        fm.conceptBacklinks = prodConceptState.inlineBacklinks.get(slug) ?? []
       }
     },
     head: [
@@ -431,7 +468,7 @@ export default async () =>
           isBuild: isProductionBuild,
           accessPlan,
           resolveConcept: (slug) => {
-            const snap = isProductionBuild ? buildConceptsSnapshot : resolveConceptLookupMap()
+            const snap = prodConceptState ? prodConceptState.lookup : resolveConceptLookupMap()
             const rec = snap.bySlug.get(slug)
             if (!rec && snap.filteredOut.has(slug)) return { slug, tier: accessPlan.inlineTier, isDraft: false, filteredOut: true }
             if (!rec) return null
@@ -525,7 +562,8 @@ export default async () =>
           'mermaid',
           'minisearch',
           'photoswipe',
-          'shiki',
+          'shiki/core',
+          'shiki/engine/javascript',
           'wavedrom',
           'wavedrom/skins/dark.js',
         ],
@@ -547,6 +585,20 @@ export default async () =>
       // 只剩预生成产物可用 —— 现补上，与新组件形成闭环。
       // apiModePlugin 必须在前：LECTURE_API_MODE=mock|proxy 时接管 /api/**（仅 dev，默认 off）
       plugins: [
+        {
+          name: 'lecture-i18n-client-split',
+          enforce: 'pre' as const,
+          resolveId(source: string, importer: string | undefined, options?: { ssr?: boolean }) {
+            if (
+              !options?.ssr &&
+              (source === './syncInit.ts' || source.endsWith('/i18n/syncInit.ts')) &&
+              importer?.replace(/\\/g, '/').endsWith('/i18n/index.ts')
+            ) {
+              return path.resolve(docsRoot, '.vitepress/i18n/syncInit.client.ts')
+            }
+            return null
+          },
+        },
         apiModePlugin(),
         lectureExportPlugin(),
         conceptsVitePlugin({ docsRoot, allGroups: GROUPS, localeKeys: v2LocaleKeys, accessPlan }),
@@ -554,6 +606,23 @@ export default async () =>
         ...v2VitePlugins,
         // dev, Windows: /@fs assets on another drive than the server's (node_modules junction), see the plugin
         crossDriveFsPlugin(),
+        {
+          // VitePress 1.6.4 selects the FIRST `.css` asset in `clientResult.output` as the global `<link rel="preload stylesheet">`.
+          // Must run `enforce: 'post'` after Vite's `vite:css-post` emits `assets/style.<hash>.css` so it precedes `?url` CSS assets.
+          name: 'lecture-global-css-first',
+          enforce: 'post' as const,
+          generateBundle(_outputOptions: unknown, bundle: Record<string, unknown>) {
+            const keys = Object.keys(bundle)
+            const styleKey = keys.find((k) => /(?:^|\/)style\.[^/]+\.css$/.test(k))
+            if (!styleKey || keys[0] === styleKey) return
+            const entries = keys.map((k) => [k, bundle[k]] as const)
+            for (const k of keys) delete bundle[k]
+            bundle[styleKey] = entries.find(([k]) => k === styleKey)?.[1]
+            for (const [k, v] of entries) {
+              if (k !== styleKey) bundle[k] = v
+            }
+          },
+        },
       ],
       server: {
         watch: {
@@ -576,12 +645,21 @@ export default async () =>
         siteConfig.outDir,
         { docsRoot, allGroups: GROUPS, localeKeys: v2LocaleKeys, accessPlan },
         contentPaths,
+        prodConceptState?.distAssets ?? undefined,
       )
+      if (prodConceptState) prodConceptState.distAssets = null
       const toolSizes = await writeConceptToolsDist(
         siteConfig.outDir,
         { docsRoot, allGroups: GROUPS, localeKeys: v2LocaleKeys, accessPlan },
         contentPaths,
+        prodConceptState
+          ? {
+              graph: prodConceptState.conceptGraph,
+              lectures: prodConceptState.lectureToolMeta ?? undefined,
+            }
+          : undefined,
       )
+      if (prodConceptState) prodConceptState.lectureToolMeta = null
       console.log(
         `[concepts] tool data: ${[...toolSizes].map(([f, n]) => `${f} ${(n / 1024).toFixed(1)} KiB`).join(', ')}`,
       )

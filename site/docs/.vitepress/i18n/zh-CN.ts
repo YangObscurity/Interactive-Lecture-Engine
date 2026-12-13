@@ -1,15 +1,15 @@
 /**
- * i18n/zh-CN.ts - the root-language dictionary and the SOURCE OF TRUTH for message keys.
+ * i18n/zh-CN.ts - the root-language core dictionary and the SOURCE OF TRUTH for CoreMessageKey.
  *
  * Rules (plan_v2_p2d_i18n.md 3.2):
  *   - keys are flat, dotted, lower-camelCase segments: /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/
  *   - placeholders are `{name}`; every language must use the same placeholder set per key;
  *   - values are the OLD literals byte for byte (the Chinese site must render identical text);
  *   - the `theme.` prefix is reserved for theme vocabulary (see index.ts) - add nothing under it yet.
+ *   - Dashboard v3 (`dsh.*`) strings live separately in dashboard.zh-CN.ts / dashboard.en.ts.
  *
- * en.ts is typed `Record<MessageKey, string>`, so a missing or extra key there is a vue-tsc error.
+ * en.ts is typed `CoreMessages` (`Record<CoreMessageKey, string>`), so a missing or extra key there is a vue-tsc error.
  */
-import { dashboardZhCN } from './dashboard.zh-CN.ts'
 
 export const zhCN = {
   // ---- VitePress chrome (themeConfig) -------------------------------------------------------
@@ -936,6 +936,4 @@ export const zhCN = {
   'dashboard.conceptsNoneSource': '未记录',
   'dashboard.conceptsCountDrafts': '{n} 份草稿',
   'dashboard.conceptsCountPublished': '{n} 篇已发布',
-  // ---- Dashboard v3 (S4b): dsh.* lives in dashboard.zh-CN.ts ----
-  ...dashboardZhCN,
 } as const

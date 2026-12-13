@@ -9,6 +9,7 @@ import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
   checkComponentsDeclaration,
+  DEFERRED_SLOTS,
   engineSatisfies,
   parseEngineRange,
   packPathProblem,
@@ -17,10 +18,11 @@ import {
   SLOT_DEFAULT_FILES,
   SLOT_NAMES,
   SLOT_VERSIONS,
+  SSR_STATIC_SLOTS,
 } from '../../docs/.vitepress/theme/slots/contract.ts'
 import { SLOTS } from '../../docs/.vitepress/theme/slots/registry.ts'
 import { parseThemePack } from '../../docs/.vitepress/theme/tokens/pack'
-import { buildThemes, componentsModuleSource, ThemeBuildError } from '../../docs/.vitepress/plugins/lectureThemePlugin.mts'
+import { buildThemes, componentsModuleSource, ThemeBuildError, virtualModuleSource } from '../../docs/.vitepress/plugins/lectureThemePlugin.mts'
 import { LectureConfigError, validateLectureConfig, type LectureConfig } from '../../docs/.vitepress/lecture-config.mts'
 import { checkThemePacks } from '../../scripts/config/doctor.mts'
 
@@ -71,6 +73,26 @@ describe('slot contract data', () => {
       'NavCourseMenu',
     ])
     expect([...RESERVED_SLOT_NAMES]).toEqual([])
+  })
+
+  it('SSR_STATIC_SLOTS and DEFERRED_SLOTS form an exact disjoint partition of SLOT_NAMES', () => {
+    expect([...SSR_STATIC_SLOTS]).toEqual([
+      'SidebarStatus',
+      'AtlasCenter',
+      'AtlasCategory',
+      'AtlasGroup',
+      'AtlasPhase',
+      'AtlasLecture',
+      'AtlasLink',
+      'GroupCard',
+      'GroupMap',
+      'LectureTitleBlock',
+      'NavCourseMenu',
+    ])
+    expect(DEFERRED_SLOTS).toHaveLength(7)
+    const combined = [...SSR_STATIC_SLOTS, ...DEFERRED_SLOTS]
+    expect(new Set(combined).size).toBe(SLOT_NAMES.length)
+    expect(new Set(combined)).toEqual(new Set(SLOT_NAMES))
   })
 
   it('every default implementation file exists', () => {
@@ -338,8 +360,15 @@ describe('virtual:lecture-components', () => {
     expect(src).toContain('"SidebarStatus": { impl: "datasheet", load: () => Promise.resolve(__static0) }')
     // reader declares no components: engine default, loaded on demand
     expect(lazyFileOf(src, 'default')).toBe(defaultFile)
-    // one static import per slot of the datasheet pack: SidebarStatus, six atlas slots, GroupCard, GroupMap
-    expect(src.match(/import __static/g)).toHaveLength(SLOT_NAMES.length)
+    // only SSR_STATIC_SLOTS of the default theme are imported statically
+    expect(src.match(/import __static/g)).toHaveLength(SSR_STATIC_SLOTS.length)
+    const staticBlock = src.match(/export const SLOT_STATIC = \{[\s\S]*?\n\}/)?.[0] ?? ''
+    expect(staticBlock).not.toBe('')
+    for (const s of SSR_STATIC_SLOTS) expect(staticBlock).toContain(`"${s}":`)
+    for (const s of DEFERRED_SLOTS) {
+      expect(staticBlock).not.toContain(`"${s}":`)
+      expect(src).toMatch(new RegExp(`"${s}": \\{ impl: "datasheet", load: \\(\\) => import\\(`))
+    }
   })
 
   it('default theme without components: the engine default is the static one; a pack with components loads lazily', () => {
@@ -349,10 +378,11 @@ describe('virtual:lecture-components', () => {
     expect(lazyFileOf(src, 'datasheet')).toBe(datasheetFile)
   })
 
-  it('a theme that covers no slot maps every slot to the engine default', () => {
+  it('a theme that covers no slot maps every slot to the engine default (static for SSR slots, lazy import for deferred slots)', () => {
     const src = componentsModuleSource(build({ theme: 'reader' }))
-    expect(src).toMatch(/"reader": \{\s*"SidebarStatus": \{ impl: "default"/)
-    expect(src).not.toContain('import(')
+    expect(src).toMatch(/"reader": \{\s*"SidebarStatus": \{ impl: "default", load: \(\) => Promise\.resolve\(__static0\) \}/)
+    expect(src.match(/import __static/g)).toHaveLength(SSR_STATIC_SLOTS.length)
+    expect(src).toMatch(/"SearchPanel": \{ impl: "default", load: \(\) => import\(/)
   })
 
   it('the example pack is a lazy implementation next to a default theme without components', () => {
@@ -366,6 +396,22 @@ describe('virtual:lecture-components', () => {
       const block = new RegExp(`"${theme}": \\{\\s*"SidebarStatus":`)
       expect(src, theme).toMatch(block)
     }
+  })
+})
+
+describe('virtual:lecture-theme font splitting', () => {
+  it('statically imports @fontsource CSS only for defaultTheme and emits ?url loaders for non-default themes', () => {
+    const readerDefault = virtualModuleSource(build({ theme: 'reader', themes: ['datasheet'] }))
+    expect(readerDefault).not.toMatch(/import\s+"@fontsource[^"]*"/)
+    expect(readerDefault).toContain('@fontsource-variable/noto-serif-sc/wght.css?url')
+    expect(readerDefault).toContain('"datasheet": [__fontUrl0, __fontUrl1, __fontUrl2]')
+    expect(readerDefault).toContain('"reader": []')
+
+    const datasheetDefault = virtualModuleSource(build({ theme: 'datasheet', themes: ['reader'] }))
+    expect(datasheetDefault).toContain('import "@fontsource-variable/noto-serif-sc/wght.css"')
+    expect(datasheetDefault).not.toContain('?url"')
+    expect(datasheetDefault).toContain('"datasheet": []')
+    expect(datasheetDefault).toContain('"reader": []')
   })
 })
 

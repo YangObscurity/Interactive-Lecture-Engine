@@ -1,10 +1,10 @@
 /**
- * i18n/dashboard.en.ts - English strings of the Dashboard v3 (S4b), spread into en.ts. Same keys and placeholders as
- * dashboard.zh-CN.ts (a missing key is a vue-tsc error through `Messages`).
+ * i18n/dashboard.en.ts - English strings of the Dashboard v3 (S4b), loaded on demand by i18n/loader.ts.
+ * Typed `DashboardMessages` (`Record<DashboardMessageKey, string>`): a missing or extra key is a vue-tsc error.
  */
-import type { dashboardZhCN } from './dashboard.zh-CN.ts'
+import type { DashboardMessages } from './index.ts'
 
-export const dashboardEn: Record<keyof typeof dashboardZhCN, string> = {
+export const dashboardEn: DashboardMessages = {
   'dsh.title': 'Lecture Engine Dashboard',
   'dsh.modeLocal': 'Local author mode',
   'dsh.modeOnline': 'Online',

@@ -1,6 +1,7 @@
 /**
- * i18n/dashboard.zh-CN.ts - the Dashboard v3 strings (S4b), spread into zh-CN.ts. Same rules as zh-CN.ts: this file is
- * the key source of truth for `dsh.*`; dashboard.en.ts must have the same keys and placeholders.
+ * i18n/dashboard.zh-CN.ts - the Dashboard v3 strings (S4b), loaded on demand by i18n/loader.ts.
+ * Same rules as zh-CN.ts: this file is the key source of truth for `dsh.*` (`DashboardMessageKey`);
+ * dashboard.en.ts must have the same keys and placeholders.
  */
 export const dashboardZhCN = {
   'dsh.title': '讲义引擎控制台',

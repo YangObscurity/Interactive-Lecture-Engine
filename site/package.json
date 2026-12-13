@@ -39,6 +39,7 @@
     "check:i18n:dist": "node scripts/check_i18n_dist.mjs",
     "check:access:dist": "node scripts/check_access_dist.mjs",
     "check:search:dist": "node scripts/check_search_dist.mjs",
+    "check:perf:dist": "node scripts/check_perf_dist.mjs",
     "check:figures": "node scripts/figures/check_figures.mjs",
     "test": "vitest run",
     "test:watch": "vitest",

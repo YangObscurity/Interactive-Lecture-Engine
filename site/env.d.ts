@@ -10,6 +10,7 @@ declare module '*.vue' {
 declare module 'virtual:lecture-theme' {
   import type { ThemeRuntime } from './docs/.vitepress/theme/tokens/prefs'
   export const THEME_RUNTIME: ThemeRuntime
+  export const THEME_FONT_URLS: Record<string, readonly string[]>
 }
 declare module 'virtual:lecture-theme.css'
 

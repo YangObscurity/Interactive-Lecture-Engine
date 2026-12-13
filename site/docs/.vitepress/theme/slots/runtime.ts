@@ -28,8 +28,12 @@ export interface StaticImpl {
 export interface SlotRuntimeInit {
   defaultTheme: string
   table: SlotTable
-  /** The default theme's implementation per slot, already in the bundle (rendered by SSR and the first client frame). */
+  /** The default theme's implementation per SSR-static slot, already in the bundle (rendered by SSR and first client frame). */
   staticImpls: Partial<Record<SlotName, StaticImpl>>
+  /** Optional non-default theme stylesheet URLs loaded on live theme switch. */
+  themeFontUrls?: Record<string, readonly string[]>
+  /** Optional test seam for font stylesheet loading. */
+  loadFontStylesheet?: (theme: string, url: string) => Promise<void>
 }
 
 export interface ResolvedSlot {
@@ -41,11 +45,13 @@ export interface SlotRuntime {
   /** `null` until the first slot component has mounted. */
   activeTheme: Readonly<Ref<string | null>>
   resolve(slot: SlotName): ResolvedSlot | null
+  /** Preload a deferred slot chunk for the active/default theme (browser no-op on SSR or static slots). */
+  preload?(slot: SlotName): void
   /** Start following `data-lec-theme` (reference counted); returns the matching stop function. */
   start(): () => void
   /** Composable for components: starts on mount, stops on unmount. */
   useActive(): void
-  /** Resolve once all currently requested alternate-theme slot chunks finish loading (with timeout warning). */
+  /** Resolve once all currently requested alternate-theme slot chunks and fonts finish loading (with timeout warning). */
   whenSettled(timeoutMs?: number): Promise<void>
 }
 
@@ -65,10 +71,100 @@ export function createSlotRuntime(init: SlotRuntimeInit): SlotRuntime {
   const loaded = shallowReactive(new Map<string, Component>())
   const requested = new Set<string>()
   const pendingLoads = new Set<Promise<void>>()
+  const pendingFontLinks = new Map<string, Promise<void>>()
+  const requestedFontThemes = new Set<string>()
   let users = 0
   let observer: MutationObserver | null = null
 
-  const readTheme = (): string | null => document.documentElement.getAttribute('data-lec-theme')
+  const readTheme = (): string | null =>
+    typeof document !== 'undefined' ? document.documentElement.getAttribute('data-lec-theme') : null
+
+  function defaultLoadFontStylesheet(theme: string, url: string): Promise<void> {
+    if (typeof document === 'undefined' || !document.head) return Promise.resolve()
+    const links = Array.from(document.querySelectorAll<HTMLLinkElement>('link[data-lec-theme-font]'))
+    const existing = links.find((l) => l.getAttribute('data-lec-theme-font') === theme && l.getAttribute('href') === url)
+    if (existing?.dataset.loaded === '1' || Boolean(existing?.sheet)) return Promise.resolve()
+
+    const fontKey = `${theme}::${url}`
+    const inflight = pendingFontLinks.get(fontKey)
+    if (inflight) return inflight
+
+    const link = existing ?? document.createElement('link')
+    if (!existing) {
+      link.rel = 'stylesheet'
+      link.setAttribute('data-lec-theme-font', theme)
+      link.href = url
+    }
+
+    const isSimulatedDom =
+      import.meta.env?.MODE === 'test' ||
+      (typeof navigator !== 'undefined' && /happy-dom|jsdom/i.test(navigator.userAgent))
+    if (isSimulatedDom) {
+      link.dataset.loaded = '1'
+      if (!existing) document.head.appendChild(link)
+      return Promise.resolve()
+    }
+
+    const p = new Promise<void>((resolve) => {
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const done = () => {
+        if (settled) return
+        settled = true
+        if (timer !== null) clearTimeout(timer)
+        link.removeEventListener('load', onLoad)
+        link.removeEventListener('error', onError)
+        pendingFontLinks.delete(fontKey)
+        resolve()
+      }
+      const onLoad = () => {
+        link.dataset.loaded = '1'
+        done()
+      }
+      const onError = () => {
+        link.dataset.loaded = 'error'
+        done()
+      }
+      link.addEventListener('load', onLoad, { once: true })
+      link.addEventListener('error', onError, { once: true })
+      if (!existing) document.head.appendChild(link)
+      if (link.sheet) {
+        onLoad()
+        return
+      }
+      timer = setTimeout(done, 4000)
+    })
+    pendingFontLinks.set(fontKey, p)
+    return p
+  }
+
+  function ensureThemeFonts(theme: string | null): void {
+    if (typeof document === 'undefined' || !document.head) return
+    if (!theme || theme === init.defaultTheme) return
+    const urls = init.themeFontUrls?.[theme]
+    if (!urls || urls.length === 0) return
+    if (requestedFontThemes.has(theme)) return
+    requestedFontThemes.add(theme)
+
+    const loader = init.loadFontStylesheet ?? defaultLoadFontStylesheet
+    const isSimulatedDom =
+      import.meta.env?.MODE === 'test' ||
+      (typeof navigator !== 'undefined' && /happy-dom|jsdom/i.test(navigator.userAgent))
+
+    const task = (async () => {
+      await Promise.all(urls.map((url) => loader(theme, url)))
+      if ((!isSimulatedDom || init.loadFontStylesheet !== undefined) && document.fonts?.ready) {
+        await document.fonts.ready.catch(() => {})
+      }
+    })()
+      .catch((error: unknown) => {
+        console.warn(`[lecture-slots] could not load theme fonts for ${theme}:`, error)
+      })
+      .finally(() => {
+        pendingLoads.delete(task)
+      })
+    pendingLoads.add(task)
+  }
 
   function start(): () => void {
     if (typeof document === 'undefined') return () => {}
@@ -76,12 +172,15 @@ export function createSlotRuntime(init: SlotRuntimeInit): SlotRuntime {
     if (users === 1) {
       mark(SWAP_MARK_START)
       active.value = readTheme()
+      ensureThemeFonts(active.value)
       observer = new MutationObserver(() => {
         active.value = readTheme()
+        ensureThemeFonts(active.value)
       })
       observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-lec-theme'] })
     } else if (active.value === null) {
       active.value = readTheme()
+      ensureThemeFonts(active.value)
     }
     let stopped = false
     return () => {
@@ -143,10 +242,43 @@ export function createSlotRuntime(init: SlotRuntimeInit): SlotRuntime {
     }
   }
 
+  function resolveDeferredTarget(slot: SlotName): { key: string; entry: SlotImpl } | null {
+    const targetTheme = active.value ?? readTheme() ?? init.defaultTheme
+    const resolvedTheme = init.table[targetTheme]?.[slot] ? targetTheme : init.defaultTheme
+    const entry = init.table[resolvedTheme]?.[slot]
+    if (!entry) return null
+    return { key: `${resolvedTheme}:${slot}`, entry }
+  }
+
+  function preload(slot: SlotName): void {
+    if (typeof document === 'undefined') return
+    const stat = init.staticImpls[slot]
+    if (stat) {
+      const targetTheme = active.value ?? readTheme()
+      if (!targetTheme || targetTheme === init.defaultTheme) return
+      const entry = init.table[targetTheme]?.[slot]
+      if (!entry || entry.impl === stat.impl) return
+      const key = `${targetTheme}:${slot}`
+      if (!loaded.has(key)) ensureLoaded(key, entry)
+      return
+    }
+    const target = resolveDeferredTarget(slot)
+    if (!target) return
+    if (!loaded.has(target.key)) ensureLoaded(target.key, target.entry)
+  }
+
   function resolve(slot: SlotName): ResolvedSlot | null {
     const stat = init.staticImpls[slot]
-    if (!stat) return null
     const theme = active.value
+    if (!stat) {
+      if (typeof document === 'undefined') return null
+      const target = resolveDeferredTarget(slot)
+      if (!target) return null
+      const ready = loaded.get(target.key)
+      if (ready) return { impl: target.entry.impl, component: ready }
+      ensureLoaded(target.key, target.entry)
+      return null
+    }
     if (theme === null || theme === init.defaultTheme) return { impl: stat.impl, component: stat.component }
     const entry = init.table[theme]?.[slot]
     if (!entry || entry.impl === stat.impl) return { impl: stat.impl, component: stat.component }
@@ -165,5 +297,5 @@ export function createSlotRuntime(init: SlotRuntimeInit): SlotRuntime {
     onBeforeUnmount(() => stop?.())
   }
 
-  return { activeTheme: active, resolve, start, useActive, whenSettled }
+  return { activeTheme: active, resolve, preload, start, useActive, whenSettled }
 }

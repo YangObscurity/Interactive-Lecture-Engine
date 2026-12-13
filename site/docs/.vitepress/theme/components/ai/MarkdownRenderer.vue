@@ -1,34 +1,367 @@
-<script setup lang="ts">
+<script lang="ts">
 /**
  * MarkdownRenderer.vue — AI 伴读消息高保真 Markdown / KaTeX / Shiki 渲染组件
- * 
- * 职责：
- *   1. 响应式解析并渲染 AI 伴读消息 Markdown 正文；
- *   2. 精准渲染数学公式：
- *      - 行内公式 \(...\) 与 $...$：KaTeX 矢量渲染；
- *      - 行间公式 $$...$$ 与 \[...\]：KaTeX 独立块矢量渲染，支持超宽横向滚动；
- *      - 公式支持点击或独立按钮一键复制 LaTeX 源码；
- *   3. 深度集成 Shiki 语法高亮：
- *      - 支持 C, C++, ASM, Python, Bash, Shell, JSON, TS, JS, HTML, CSS 等工程语言；
- *      - 包含语言识别徽章与纯工程风一键复制代码按钮；
- *      - 深度适配 VitePress 深浅色主题 CSS 变量（--vp-c-* 与 --vp-code-*）；
- *   4. XSS 安全防护：DOMPurify 严格过滤危险脚本与注入，白名单放行 MathML、SVG 与工程样式；
- *   5. SSR 预渲染安全守卫：服务端渲染零异常，客户端挂载平滑注水。
- * 
- * 铁律：
- *   - 零 Emoji 铁律：全组件严禁任何 Emoji 字符，一律采用纯工程矢量 SVG；
- *   - 严格类型守恒：严密 TypeScript 接口定义；
- *   - 内存与生命周期安全：计时器及时清理，事件采用根容器委托，杜绝内存泄漏。
+ *
+ * Module-level singletons live in this `<script>` block so multiple rendered messages share
+ * one HighlighterCore, one `ai.highlight` ReclaimablePool, one Marked parser, and one
+ * `aiState.isOpen` close-grace timer.
  */
-
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, watch } from 'vue'
 import { Marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { createHighlighter, type Highlighter } from 'shiki'
+import { createHighlighterCore, type HighlighterCore } from 'shiki/core'
+import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 import { currentLang, translate } from '../../../i18n/index.ts'
+import { ReclaimablePool, POOL_DEFAULTS, reclamationManager } from '../../core/reclamation'
+import { aiState } from './aiState'
 import { ICONS } from './icons'
 import { resolveDomPurifyInstance } from './markdownSanitize'
 import { codeSlot, mathSlot, renderMarkdownWithMath } from './markdownMath'
+
+function escapeAttr(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function escapeHtml(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+const LANGUAGE_ALIASES: Record<string, string> = {
+  'c++': 'cpp',
+  'js': 'javascript',
+  'ts': 'typescript',
+  'py': 'python',
+  'sh': 'bash',
+  'shell': 'bash',
+  'zsh': 'bash',
+  'shellsession': 'bash',
+  'assembly': 'asm',
+  'nasm': 'asm',
+  'gas': 'asm',
+  'arm': 'asm',
+  'yml': 'yaml',
+  'jsonc': 'json',
+}
+
+/**
+ * Allowlisted Shiki grammar loaders (explicit static-string import map so Rollup only emits used chunks).
+ */
+const SHIKI_LANG_LOADERS = {
+  c: () => import('shiki/langs/c.mjs'),
+  cpp: () => import('shiki/langs/cpp.mjs'),
+  asm: () => import('shiki/langs/asm.mjs'),
+  python: () => import('shiki/langs/python.mjs'),
+  bash: () => import('shiki/langs/bash.mjs'),
+  json: () => import('shiki/langs/json.mjs'),
+  javascript: () => import('shiki/langs/javascript.mjs'),
+  typescript: () => import('shiki/langs/typescript.mjs'),
+  html: () => import('shiki/langs/html.mjs'),
+  css: () => import('shiki/langs/css.mjs'),
+  markdown: () => import('shiki/langs/markdown.mjs'),
+  yaml: () => import('shiki/langs/yaml.mjs'),
+  ini: () => import('shiki/langs/ini.mjs'),
+  sql: () => import('shiki/langs/sql.mjs'),
+} as const
+
+type AllowlistedLang = keyof typeof SHIKI_LANG_LOADERS
+
+function isAllowlistedLang(lang: string): lang is AllowlistedLang {
+  return Object.prototype.hasOwnProperty.call(SHIKI_LANG_LOADERS, lang)
+}
+
+let sharedHighlighterPromise: Promise<HighlighterCore | null> | null = null
+let sharedHighlighter: HighlighterCore | null = null
+const pendingLangLoads = new Map<string, Promise<void>>()
+const failedLangLoads = new Set<string>()
+const shikiRevision = ref(0)
+
+const AI_HIGHLIGHT_CLOSE_GRACE_MS = 60_000
+const highlightPool = new ReclaimablePool<string, string>({
+  id: 'ai.highlight',
+  maxEntries: POOL_DEFAULTS['ai.highlight'].maxEntries,
+  maxBytes: POOL_DEFAULTS['ai.highlight'].maxBytes,
+  sizeOf: (v, k) => (v.length + k.length) * 2,
+})
+
+const highlightPoolAdapter = {
+  id: 'ai.highlight' as const,
+  stats: () => highlightPool.stats(),
+  trim: (mode: 'soft' | 'idle' | 'access' | 'all') =>
+    mode === 'idle' || mode === 'all' ? highlightPool.clear('trim') : 0,
+  onAccessChange: (epoch: number) => {
+    highlightPool.setAccessEpoch(epoch)
+  },
+}
+
+function ensureHighlightPoolRegistered(): void {
+  if (!reclamationManager.hasAdapter('ai.highlight')) {
+    reclamationManager.register(highlightPoolAdapter)
+  }
+}
+
+ensureHighlightPoolRegistered()
+
+let closeGraceTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearCloseGraceTimer(): void {
+  if (closeGraceTimer !== null) {
+    clearTimeout(closeGraceTimer)
+    closeGraceTimer = null
+  }
+}
+
+watch(
+  () => aiState.isOpen,
+  (open) => {
+    if (typeof window === 'undefined') return
+    if (open) {
+      clearCloseGraceTimer()
+    } else if (highlightPool.size > 0 && closeGraceTimer === null) {
+      closeGraceTimer = setTimeout(() => {
+        closeGraceTimer = null
+        if (!aiState.isOpen) {
+          highlightPool.clear('trim')
+        }
+      }, AI_HIGHLIGHT_CLOSE_GRACE_MS)
+    }
+  },
+)
+
+async function getOrCreateHighlighter(): Promise<HighlighterCore | null> {
+  if (sharedHighlighter) return sharedHighlighter
+  if (sharedHighlighterPromise) return sharedHighlighterPromise
+
+  sharedHighlighterPromise = (async () => {
+    try {
+      const [lightThemeMod, darkThemeMod] = await Promise.all([
+        import('shiki/themes/github-light.mjs'),
+        import('shiki/themes/github-dark.mjs'),
+      ])
+      const highlighter = await createHighlighterCore({
+        themes: [lightThemeMod.default, darkThemeMod.default],
+        langs: [],
+        engine: createJavaScriptRegexEngine({ forgiving: true }),
+      })
+      sharedHighlighter = highlighter
+      return highlighter
+    } catch {
+      sharedHighlighterPromise = null
+      return null
+    }
+  })()
+
+  return sharedHighlighterPromise
+}
+
+function ensureLanguageLoaded(langKey: AllowlistedLang): void {
+  if (failedLangLoads.has(langKey) || pendingLangLoads.has(langKey)) return
+  const task = (async () => {
+    try {
+      const highlighter = await getOrCreateHighlighter()
+      if (!highlighter) return
+      if (highlighter.getLoadedLanguages().includes(langKey)) return
+      const mod = await SHIKI_LANG_LOADERS[langKey]()
+      await highlighter.loadLanguage(mod.default)
+      shikiRevision.value += 1
+    } catch {
+      failedLangLoads.add(langKey)
+      shikiRevision.value += 1
+    } finally {
+      pendingLangLoads.delete(langKey)
+    }
+  })()
+  pendingLangLoads.set(langKey, task)
+}
+
+function renderCodeHighlight(code: string, rawLang: string): string {
+  const norm = (rawLang || '').trim().toLowerCase()
+  const langKey = LANGUAGE_ALIASES[norm] || norm || 'text'
+  const cacheKey = `${langKey}:::${code}`
+
+  const cached = highlightPool.get(cacheKey)
+  if (cached !== undefined) {
+    return cached
+  }
+
+  if (!sharedHighlighter) {
+    if (isAllowlistedLang(langKey)) {
+      ensureLanguageLoaded(langKey)
+    }
+    // the highlighter is still loading: do not cache this plain fallback, or the re-render that follows
+    // highlighterReady would get it back from the cache and the block would never be coloured
+    return `<pre class="shiki-fallback"><code>${escapeHtml(code)}</code></pre>`
+  }
+
+  const loadedLangs = sharedHighlighter.getLoadedLanguages()
+  if (isAllowlistedLang(langKey) && !loadedLangs.includes(langKey) && !failedLangLoads.has(langKey)) {
+    ensureLanguageLoaded(langKey)
+    // the grammar is still loading: do not cache plain fallback
+    return `<pre class="shiki-fallback"><code>${escapeHtml(code)}</code></pre>`
+  }
+
+  let htmlResult = ''
+  try {
+    const targetLang = loadedLangs.includes(langKey) ? langKey : 'text'
+    htmlResult = sharedHighlighter.codeToHtml(code, {
+      lang: targetLang,
+      themes: {
+        light: 'github-light',
+        dark: 'github-dark',
+      },
+      // both themes as --shiki-light / --shiki-dark variables (as in lectures); the scoped CSS picks one
+      defaultColor: false,
+    })
+  } catch {
+    htmlResult = `<pre class="shiki-fallback"><code>${escapeHtml(code)}</code></pre>`
+  }
+
+  highlightPool.set(cacheKey, htmlResult)
+  return htmlResult
+}
+
+function renderLatex(tex: string, displayMode: boolean): string {
+  return mathSlot(tex, displayMode)
+}
+
+function buildMarkedInstance(): Marked {
+  const marked = new Marked({
+    gfm: true,
+    breaks: true,
+  })
+
+  // 行间数学公式扩展：$$...$$ 与 \[...\]
+  const mathBlockExtension = {
+    name: 'mathBlock',
+    level: 'block' as const,
+    start(src: string) {
+      const i1 = src.indexOf('$$')
+      const i2 = src.indexOf('\\[')
+      if (i1 === -1) return i2
+      if (i2 === -1) return i1
+      return Math.min(i1, i2)
+    },
+    tokenizer(src: string) {
+      const match = /^(\$\$|\\\[)([\s\S]*?)(\$\$|\\\])/.exec(src)
+      if (match) {
+        return {
+          type: 'mathBlock',
+          raw: match[0],
+          text: (match[2] ?? '').trim(),
+        }
+      }
+    },
+    renderer(token: { text: string }) {
+      const tex = token.text
+      const rendered = renderLatex(tex, true)
+      const lang = currentLang()
+      const copyTitle = escapeAttr(translate(lang, 'ai.copyLatexBtnTitle'))
+      const copyLabel = escapeHtml(translate(lang, 'ai.copy'))
+      const clickTitle = escapeAttr(translate(lang, 'ai.clickCopyLatexTitle'))
+      return `<div class="ai-math-block-container">\n` +
+        `  <div class="ai-math-toolbar">\n` +
+        `    <span class="ai-math-tag">LaTeX</span>\n` +
+        `    <button type="button" class="ai-math-copy-btn" data-tex="${escapeAttr(tex)}" title="${copyTitle}">\n` +
+        `      <span class="btn-icon">${ICONS.copy}</span>\n` +
+        `      <span class="btn-text">${copyLabel}</span>\n` +
+        `    </button>\n` +
+        `  </div>\n` +
+        `  <div class="math-node math-block" data-tex="${escapeAttr(tex)}" title="${clickTitle}">${rendered}</div>\n` +
+        `</div>\n`
+    },
+  }
+
+  // 行内数学公式扩展：\(...\) 与 $...$
+  const mathInlineExtension = {
+    name: 'mathInline',
+    level: 'inline' as const,
+    start(src: string) {
+      const i1 = src.indexOf('\\(')
+      const i2 = src.indexOf('$')
+      if (i1 === -1) return i2
+      if (i2 === -1) return i1
+      return Math.min(i1, i2)
+    },
+    tokenizer(src: string) {
+      // 优先匹配 \(...\)
+      const matchParen = /^\\\(([\s\S]*?)\\\)/.exec(src)
+      if (matchParen) {
+        return {
+          type: 'mathInline',
+          raw: matchParen[0],
+          text: (matchParen[1] ?? '').trim(),
+        }
+      }
+      // 次选匹配 $...$（排除 $$ 以及价格货币符号 $100）
+      const matchDollar = /^\$(?!\s)([^$\n]+?)(?<!\s|\$)\$(?!\d)/.exec(src)
+      if (matchDollar) {
+        return {
+          type: 'mathInline',
+          raw: matchDollar[0],
+          text: (matchDollar[1] ?? '').trim(),
+        }
+      }
+    },
+    renderer(token: { text: string }) {
+      const tex = token.text
+      const rendered = renderLatex(tex, false)
+      const clickTitle = escapeAttr(translate(currentLang(), 'ai.clickCopyLatexTitle'))
+      return `<span class="math-node math-inline" data-tex="${escapeAttr(tex)}" title="${clickTitle}">${rendered}</span>`
+    },
+  }
+
+  marked.use({
+    extensions: [mathBlockExtension, mathInlineExtension],
+    renderer: {
+      code(tokenOrText: string | { text?: string; lang?: string }, langStr?: string) {
+        const text = typeof tokenOrText === 'string' ? tokenOrText : (tokenOrText?.text ?? '')
+        const rawLang = typeof tokenOrText === 'string' ? langStr : (tokenOrText?.lang ?? '')
+        const firstToken = (rawLang || '').trim().split(/\s+/)[0] ?? ''
+        const lang = firstToken.toLowerCase() || 'text'
+        const badgeText = ((rawLang || 'TEXT').trim().split(/\s+/)[0] ?? 'TEXT').toUpperCase()
+        const highlighted = renderCodeHighlight(text, lang)
+        const locale = currentLang()
+        const copyTitle = escapeAttr(translate(locale, 'ai.copyCodeTitle'))
+        const copyLabel = escapeHtml(translate(locale, 'ai.copy'))
+
+        return `<div class="ai-code-block language-${escapeAttr(lang)}">\n` +
+          `  <div class="ai-code-header">\n` +
+          `    <span class="ai-code-lang">${escapeHtml(badgeText)}</span>\n` +
+          `    <button type="button" class="ai-code-copy-btn" data-code="${escapeAttr(text)}" title="${copyTitle}">\n` +
+          `      <span class="btn-icon">${ICONS.copy}</span>\n` +
+          `      <span class="btn-text">${copyLabel}</span>\n` +
+          `    </button>\n` +
+          `  </div>\n` +
+          `  <div class="ai-code-body">${codeSlot(highlighted, text)}</div>\n` +
+          `</div>\n`
+      },
+    },
+  })
+
+  return marked
+}
+
+const parser = buildMarkedInstance()
+
+function renderAndSanitize(markdown: string): string {
+  const win = typeof window !== 'undefined' ? window : null
+  return renderMarkdownWithMath(
+    markdown,
+    (md) => parser.parse(md) as string,
+    resolveDomPurifyInstance(DOMPurify, win),
+  )
+}
+</script>
+
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted } from 'vue'
 
 interface Props {
   /** 待渲染的 Markdown 源码 */
@@ -94,267 +427,13 @@ watch(
 const activeTimers = new Set<ReturnType<typeof setTimeout>>()
 
 /**
- * 字符转义工具，防止属性注入
- */
-function escapeAttr(str: string): string {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
-
-function escapeHtml(str: string): string {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-}
-
-/**
- * 语言别名规范化映射
- */
-const LANGUAGE_ALIASES: Record<string, string> = {
-  'c++': 'cpp',
-  'js': 'javascript',
-  'ts': 'typescript',
-  'py': 'python',
-  'sh': 'bash',
-  'shell': 'bash',
-  'zsh': 'bash',
-  'shellsession': 'bash',
-  'assembly': 'asm',
-  'nasm': 'asm',
-  'gas': 'asm',
-  'arm': 'asm',
-  'yml': 'yaml',
-  'jsonc': 'json'
-}
-
-/**
- * Shiki 单例高亮器调度器
- */
-let sharedHighlighterPromise: Promise<Highlighter | null> | null = null
-let sharedHighlighter: Highlighter | null = null
-const highlightCache = new Map<string, string>()
-const MAX_CACHE_SIZE = 256
-
-async function getOrCreateHighlighter(): Promise<Highlighter | null> {
-  if (sharedHighlighter) return sharedHighlighter
-  if (sharedHighlighterPromise) return sharedHighlighterPromise
-
-  sharedHighlighterPromise = (async () => {
-    try {
-      const highlighter = await createHighlighter({
-        themes: ['github-light', 'github-dark'],
-        langs: [
-          'c', 'cpp', 'asm', 'python', 'bash', 'sh', 'shell',
-          'json', 'javascript', 'typescript', 'html', 'css',
-          'markdown', 'yaml', 'text', 'ini', 'sql'
-        ]
-      })
-      sharedHighlighter = highlighter
-      return highlighter
-    } catch {
-      return null
-    }
-  })()
-
-  return sharedHighlighterPromise
-}
-
-/**
- * 代码语法高亮调度
- */
-function renderCodeHighlight(code: string, rawLang: string): string {
-  const norm = (rawLang || '').trim().toLowerCase()
-  const langKey = LANGUAGE_ALIASES[norm] || norm || 'text'
-  const cacheKey = `${langKey}:::${code}`
-
-  if (highlightCache.has(cacheKey)) {
-    return highlightCache.get(cacheKey)!
-  }
-
-  let htmlResult = ''
-  if (sharedHighlighter) {
-    try {
-      const loadedLangs = sharedHighlighter.getLoadedLanguages()
-      const targetLang = loadedLangs.includes(langKey) ? langKey : 'text'
-      htmlResult = sharedHighlighter.codeToHtml(code, {
-        lang: targetLang,
-        themes: {
-          light: 'github-light',
-          dark: 'github-dark'
-        },
-        // both themes as --shiki-light / --shiki-dark variables (as in lectures); the scoped CSS picks one
-        defaultColor: false
-      })
-    } catch {
-      htmlResult = `<pre class="shiki-fallback"><code>${escapeHtml(code)}</code></pre>`
-    }
-  } else {
-    // the highlighter is still loading: do not cache this plain fallback, or the re-render that follows
-    // highlighterReady would get it back from the cache and the block would never be coloured
-    return `<pre class="shiki-fallback"><code>${escapeHtml(code)}</code></pre>`
-  }
-
-  if (highlightCache.size >= MAX_CACHE_SIZE) {
-    const firstKey = highlightCache.keys().next().value
-    if (firstKey) highlightCache.delete(firstKey)
-  }
-  highlightCache.set(cacheKey, htmlResult)
-  return htmlResult
-}
-
-/**
- * KaTeX 渲染：先占位，消毒后再填入（见 markdownMath.ts，KaTeX 输出不经过模型内容消毒配置）
- */
-function renderLatex(tex: string, displayMode: boolean): string {
-  return mathSlot(tex, displayMode)
-}
-
-/**
- * Marked 扩展配置
- */
-function buildMarkedInstance(): Marked {
-  const marked = new Marked({
-    gfm: true,
-    breaks: true
-  })
-
-  // 行间数学公式扩展：$$...$$ 与 \[...\]
-  const mathBlockExtension = {
-    name: 'mathBlock',
-    level: 'block' as const,
-    start(src: string) {
-      const i1 = src.indexOf('$$')
-      const i2 = src.indexOf('\\[')
-      if (i1 === -1) return i2
-      if (i2 === -1) return i1
-      return Math.min(i1, i2)
-    },
-    tokenizer(src: string) {
-      const match = /^(\$\$|\\\[)([\s\S]*?)(\$\$|\\\])/.exec(src)
-      if (match) {
-        return {
-          type: 'mathBlock',
-          raw: match[0],
-          text: match[2].trim()
-        }
-      }
-    },
-    renderer(token: { text: string }) {
-      const tex = token.text
-      const rendered = renderLatex(tex, true)
-      const lang = currentLang()
-      const copyTitle = escapeAttr(translate(lang, 'ai.copyLatexBtnTitle'))
-      const copyLabel = escapeHtml(translate(lang, 'ai.copy'))
-      const clickTitle = escapeAttr(translate(lang, 'ai.clickCopyLatexTitle'))
-      return `<div class="ai-math-block-container">\n` +
-        `  <div class="ai-math-toolbar">\n` +
-        `    <span class="ai-math-tag">LaTeX</span>\n` +
-        `    <button type="button" class="ai-math-copy-btn" data-tex="${escapeAttr(tex)}" title="${copyTitle}">\n` +
-        `      <span class="btn-icon">${ICONS.copy}</span>\n` +
-        `      <span class="btn-text">${copyLabel}</span>\n` +
-        `    </button>\n` +
-        `  </div>\n` +
-        `  <div class="math-node math-block" data-tex="${escapeAttr(tex)}" title="${clickTitle}">${rendered}</div>\n` +
-        `</div>\n`
-    }
-  }
-
-  // 行内数学公式扩展：\(...\) 与 $...$
-  const mathInlineExtension = {
-    name: 'mathInline',
-    level: 'inline' as const,
-    start(src: string) {
-      const i1 = src.indexOf('\\(')
-      const i2 = src.indexOf('$')
-      if (i1 === -1) return i2
-      if (i2 === -1) return i1
-      return Math.min(i1, i2)
-    },
-    tokenizer(src: string) {
-      // 优先匹配 \(...\)
-      const matchParen = /^\\\(([\s\S]*?)\\\)/.exec(src)
-      if (matchParen) {
-        return {
-          type: 'mathInline',
-          raw: matchParen[0],
-          text: matchParen[1].trim()
-        }
-      }
-      // 次选匹配 $...$（排除 $$ 以及价格货币符号 $100）
-      const matchDollar = /^\$(?!\s)([^$\n]+?)(?<!\s|\$)\$(?!\d)/.exec(src)
-      if (matchDollar) {
-        return {
-          type: 'mathInline',
-          raw: matchDollar[0],
-          text: matchDollar[1].trim()
-        }
-      }
-    },
-    renderer(token: { text: string }) {
-      const tex = token.text
-      const rendered = renderLatex(tex, false)
-      const clickTitle = escapeAttr(translate(currentLang(), 'ai.clickCopyLatexTitle'))
-      return `<span class="math-node math-inline" data-tex="${escapeAttr(tex)}" title="${clickTitle}">${rendered}</span>`
-    }
-  }
-
-  marked.use({
-    extensions: [mathBlockExtension, mathInlineExtension],
-    renderer: {
-      code(tokenOrText: string | { text?: string; lang?: string }, langStr?: string) {
-        const text = typeof tokenOrText === 'string' ? tokenOrText : (tokenOrText?.text ?? '')
-        const rawLang = typeof tokenOrText === 'string' ? langStr : (tokenOrText?.lang ?? '')
-        const lang = (rawLang || '').trim().split(/\s+/)[0].toLowerCase() || 'text'
-        const badgeText = (rawLang || 'TEXT').trim().split(/\s+/)[0].toUpperCase()
-        const highlighted = renderCodeHighlight(text, lang)
-        const locale = currentLang()
-        const copyTitle = escapeAttr(translate(locale, 'ai.copyCodeTitle'))
-        const copyLabel = escapeHtml(translate(locale, 'ai.copy'))
-
-        return `<div class="ai-code-block language-${escapeAttr(lang)}">\n` +
-          `  <div class="ai-code-header">\n` +
-          `    <span class="ai-code-lang">${escapeHtml(badgeText)}</span>\n` +
-          `    <button type="button" class="ai-code-copy-btn" data-code="${escapeAttr(text)}" title="${copyTitle}">\n` +
-          `      <span class="btn-icon">${ICONS.copy}</span>\n` +
-          `      <span class="btn-text">${copyLabel}</span>\n` +
-          `    </button>\n` +
-          `  </div>\n` +
-          `  <div class="ai-code-body">${codeSlot(highlighted, text)}</div>\n` +
-          `</div>\n`
-      }
-    }
-  })
-
-  return marked
-}
-
-const parser = buildMarkedInstance()
-
-/**
- * XSS 安全清洗过滤（fail-closed，禁止 style 属性注入、禁止 img、强制 rel="noopener noreferrer"）。
- * 顺序：marked 解析（公式只留占位）→ 模型内容消毒 → 填入 KaTeX 输出（仅经 KaTeX 专用消毒）。
- */
-function renderAndSanitize(markdown: string): string {
-  const win = typeof window !== 'undefined' ? window : null
-  return renderMarkdownWithMath(
-    markdown,
-    (md) => parser.parse(md) as string,
-    resolveDomPurifyInstance(DOMPurify, win),
-  )
-}
-
-/**
  * 响应式计算最终渲染 HTML
  */
 const renderedHtml = computed(() => {
-  // 依赖 isMounted 与 highlighterReady 确保客户端挂载和高亮器就绪后自动重算
+  // 依赖 isMounted、highlighterReady 与 shikiRevision 确保客户端挂载、高亮器与按需语言就绪后自动重算
   void isMounted.value
   void highlighterReady.value
+  void shikiRevision.value
 
   let raw = displayedContent.value
   if (!raw || !raw.trim()) {
@@ -491,6 +570,7 @@ const handleContainerClick = async (event: MouseEvent) => {
 }
 
 onMounted(async () => {
+  ensureHighlightPoolRegistered()
   isMounted.value = true
   const h = await getOrCreateHighlighter()
   if (h) {

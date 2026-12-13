@@ -10,7 +10,8 @@
  * `.chart-modal__stage` inside the active PhotoSwipe slide and returning it on slide leave / close)
  * so ECharts keeps crisp canvas sizing (`chart.resize()`) and inline vectors keep sharp scrolling.
  */
-import DOMPurify from 'dompurify'
+import photoswipeCssUrl from 'photoswipe/dist/photoswipe.css?url'
+import modalCssUrl from './modal.css?url'
 import type PhotoSwipe from 'photoswipe'
 import type { PhotoSwipeOptions, SlideData } from 'photoswipe'
 import { currentLang, translate } from '../../i18n/index.ts'
@@ -80,12 +81,89 @@ let titleSeq = 0
 let openSeq = 0
 
 type PhotoSwipeCtor = typeof PhotoSwipe
+type DomPurifyLike = (typeof import('dompurify'))['default']
 
 let photoSwipeLoad: Promise<PhotoSwipeCtor> | null = null
+let domPurifyLoad: Promise<DomPurifyLike> | null = null
+const pendingModalCss = new Map<string, Promise<void>>()
 
-/** PhotoSwipe loads on demand: pages without figures or charts never fetch it (a page that has some preloads it, see `preloadViewer`). */
+function ensureStylesheetLink(id: string, href: string): Promise<void> {
+  if (typeof document === 'undefined' || !document.head) return Promise.resolve()
+  const existing = document.querySelector<HTMLLinkElement>(`link[data-lec-css="${id}"]`)
+  if (existing?.dataset.loaded === '1' || Boolean(existing?.sheet)) return Promise.resolve()
+  const inflight = pendingModalCss.get(id)
+  if (inflight) return inflight
+
+  const link = existing ?? document.createElement('link')
+  if (!existing) {
+    link.rel = 'stylesheet'
+    link.setAttribute('data-lec-css', id)
+    link.href = href
+  }
+
+  const isSimulatedDom =
+    import.meta.env?.MODE === 'test' ||
+    (typeof navigator !== 'undefined' && /happy-dom|jsdom/i.test(navigator.userAgent))
+  if (isSimulatedDom) {
+    link.dataset.loaded = '1'
+    if (!existing) document.head.appendChild(link)
+    return Promise.resolve()
+  }
+
+  const p = new Promise<void>((resolve) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const done = () => {
+      if (settled) return
+      settled = true
+      if (timer !== null) clearTimeout(timer)
+      link.removeEventListener('load', onLoad)
+      link.removeEventListener('error', onError)
+      pendingModalCss.delete(id)
+      resolve()
+    }
+    const onLoad = () => {
+      link.dataset.loaded = '1'
+      done()
+    }
+    const onError = () => {
+      link.dataset.loaded = 'error'
+      done()
+    }
+    link.addEventListener('load', onLoad, { once: true })
+    link.addEventListener('error', onError, { once: true })
+    if (!existing) document.head.appendChild(link)
+    if (link.sheet) {
+      onLoad()
+      return
+    }
+    timer = setTimeout(done, 4000)
+  })
+  pendingModalCss.set(id, p)
+  return p
+}
+
+function ensurePhotoswipeCss(): Promise<void> {
+  return Promise.all([
+    ensureStylesheetLink('photoswipe', photoswipeCssUrl),
+    ensureStylesheetLink('charts-modal', modalCssUrl),
+  ]).then(() => undefined)
+}
+
+function loadDomPurify(): Promise<DomPurifyLike> {
+  domPurifyLoad ??= import('dompurify').then(
+    (m) => m.default,
+    (e: unknown) => {
+      domPurifyLoad = null
+      throw e
+    },
+  )
+  return domPurifyLoad
+}
+
+/** PhotoSwipe loads on demand: pages without figures or charts never fetch it (preloaded only on hover/focus or figure mount). */
 function loadPhotoSwipe(): Promise<PhotoSwipeCtor> {
-  photoSwipeLoad ??= Promise.all([import('photoswipe'), import('photoswipe/dist/photoswipe.css')]).then(
+  photoSwipeLoad ??= Promise.all([import('photoswipe'), ensurePhotoswipeCss()]).then(
     ([mod]) => mod.default,
     (e: unknown) => {
       photoSwipeLoad = null
@@ -576,7 +654,8 @@ function mountChartIntoSlide(viewer: ActiveViewer, slideIndex: number, container
   attachFreeCanvas(viewer, slideIndex, 'chart', stage, host, adapter, body, restore, extra?.resize)
 }
 
-function sanitizeSvgMarkup(svgText: string): SVGSVGElement | null {
+async function sanitizeSvgMarkup(svgText: string): Promise<SVGSVGElement | null> {
+  const DOMPurify = await loadDomPurify()
   const cleaned = DOMPurify.sanitize(svgText, {
     USE_PROFILES: { svg: true, svgFilters: true },
     ADD_TAGS: ['use'],
@@ -638,9 +717,10 @@ function mountVectorFigureIntoSlide(viewer: ActiveViewer, slideIndex: number, co
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       return res.text()
     })
-    .then((svgText) => {
+    .then(async (svgText) => {
       if (ctl.signal.aborted || viewer.mountedChart !== placeholder) return
-      const svg = sanitizeSvgMarkup(svgText)
+      const svg = await sanitizeSvgMarkup(svgText)
+      if (ctl.signal.aborted || viewer.mountedChart !== placeholder) return
       if (!svg) {
         mountFallbackImg()
         return
@@ -1260,4 +1340,11 @@ export function openChartModal(fig: HTMLElement, opener: HTMLElement | null = nu
     },
     opener,
   )
+}
+
+const MODAL_HOOKS_SYM = Symbol.for('lecture.charts.modalHooks')
+;(globalThis as Record<symbol, unknown>)[MODAL_HOOKS_SYM] = {
+  isModalOpen,
+  closeModal,
+  modalOrigin,
 }

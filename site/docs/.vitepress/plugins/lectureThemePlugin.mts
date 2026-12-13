@@ -40,7 +40,7 @@ import {
 import { compileThemes } from '../theme/tokens/compile'
 import type { ThemeRuntime } from '../theme/tokens/prefs'
 import { BUILTIN_THEME_IDS, enabledThemes, type LectureConfig } from '../lecture-config.mts'
-import { DEFAULT_LAYOUT_EDGES, SLOT_DEFAULT_FILES, SLOT_NAMES, type LayoutEdgeStyle, type SlotName } from '../theme/slots/contract.ts'
+import { DEFAULT_LAYOUT_EDGES, SLOT_DEFAULT_FILES, SLOT_NAMES, SSR_STATIC_SLOTS, type LayoutEdgeStyle, type SlotName } from '../theme/slots/contract.ts'
 
 export const VIRTUAL_JS = 'virtual:lecture-theme'
 export const VIRTUAL_CSS = 'virtual:lecture-theme.css'
@@ -331,18 +331,44 @@ function toImportPath(file: string): string {
 }
 
 export function virtualModuleSource(result: BuildThemesResult): string {
-  return [
-    ...result.fonts.map((f) => `import ${JSON.stringify(f)}`),
+  const defaultTheme = result.themes.find((t) => t.id === result.defaultTheme)
+  const defaultFonts = [...new Set(defaultTheme?.fonts ?? [])]
+  const defaultFontSet = new Set(defaultFonts)
+  const urlBindings = new Map<string, string>()
+  const lines: string[] = [
+    ...defaultFonts.map((f) => `import ${JSON.stringify(f)}`),
     `import ${JSON.stringify(VIRTUAL_CSS)}`,
     ...result.themeCss.map((f) => `import ${JSON.stringify(toImportPath(f))}`),
-    `export const THEME_RUNTIME = ${JSON.stringify(result.runtime)}`,
-  ].join('\n')
+  ]
+  const themeFontEntries: string[] = []
+  for (const t of result.themes) {
+    if (t.id === result.defaultTheme) {
+      themeFontEntries.push(`  ${JSON.stringify(t.id)}: []`)
+      continue
+    }
+    const urls: string[] = []
+    for (const f of [...new Set(t.fonts)]) {
+      if (defaultFontSet.has(f)) continue
+      let sym = urlBindings.get(f)
+      if (!sym) {
+        sym = `__fontUrl${urlBindings.size}`
+        urlBindings.set(f, sym)
+        const urlSpec = f.includes('?') ? `${f}&url` : `${f}?url`
+        lines.push(`import ${sym} from ${JSON.stringify(urlSpec)}`)
+      }
+      urls.push(sym)
+    }
+    themeFontEntries.push(`  ${JSON.stringify(t.id)}: [${urls.join(', ')}]`)
+  }
+  lines.push(`export const THEME_FONT_URLS = {\n${themeFontEntries.join(',\n')}\n}`)
+  lines.push(`export const THEME_RUNTIME = ${JSON.stringify(result.runtime)}`)
+  return lines.join('\n')
 }
 
 /**
  * `virtual:lecture-components` (P2e): `{ [themeId]: { [slot]: { impl, load } } }` plus the site default theme id.
- * Components of the default theme are imported statically so SSR renders them; every other target loads on
- * demand, except a file that is already static (reused through `Promise.resolve`, so it is never in two chunks).
+ * Only SSR-visible slots (`SSR_STATIC_SLOTS`) of the default theme are imported statically; deferred slots and
+ * non-default themes load on demand (reusing static bindings via `Promise.resolve` so no file enters two chunks).
  * A theme that does not cover a slot maps it to the engine default implementation (`impl: "default"`).
  */
 export function componentsModuleSource(result: BuildThemesResult): string {
@@ -351,7 +377,7 @@ export function componentsModuleSource(result: BuildThemesResult): string {
     return own ? { impl: themeId, file: own } : { impl: 'default', file: result.slotDefaults[slot] }
   }
   const staticFiles = new Map<string, string>()
-  for (const slot of SLOT_NAMES) {
+  for (const slot of SSR_STATIC_SLOTS) {
     const { file } = target(result.defaultTheme, slot)
     if (!staticFiles.has(file)) staticFiles.set(file, `__static${staticFiles.size}`)
   }
@@ -359,7 +385,7 @@ export function componentsModuleSource(result: BuildThemesResult): string {
   for (const [file, name] of staticFiles) lines.push(`import ${name} from ${JSON.stringify(toImportPath(file))}`)
   lines.push(`export const SLOT_DEFAULT_THEME = ${JSON.stringify(result.defaultTheme)}`)
   lines.push('export const SLOT_STATIC = {')
-  for (const slot of SLOT_NAMES) {
+  for (const slot of SSR_STATIC_SLOTS) {
     const { impl, file } = target(result.defaultTheme, slot)
     lines.push(`  ${JSON.stringify(slot)}: { impl: ${JSON.stringify(impl)}, component: ${staticFiles.get(file)} },`)
   }

@@ -184,22 +184,22 @@ class LocalStorageAdapter {
 
   get<T>(key: string): T | null {
     const rawKey = this.prefix + key
-    if (this.isClient()) {
-      try {
-        const item = window.localStorage.getItem(rawKey)
-        if (item) {
-          return JSON.parse(item) as T
-        }
-      } catch {
-        // 降级使用内存存储
-      }
-    }
     const memItem = this.memoryFallback.get(rawKey)
-    if (memItem) {
+    if (memItem !== undefined) {
       try {
         return JSON.parse(memItem) as T
       } catch {
         return null
+      }
+    }
+    if (this.isClient()) {
+      try {
+        const item = window.localStorage.getItem(rawKey)
+        if (item !== null) {
+          return JSON.parse(item) as T
+        }
+      } catch {
+        // 忽略读取/解析异常
       }
     }
     return null
@@ -207,15 +207,22 @@ class LocalStorageAdapter {
 
   set<T>(key: string, value: T): void {
     const rawKey = this.prefix + key
+    let jsonStr: string
     try {
-      const jsonStr = JSON.stringify(value)
-      this.memoryFallback.set(rawKey, jsonStr)
-      if (this.isClient()) {
-        window.localStorage.setItem(rawKey, jsonStr)
-      }
+      jsonStr = JSON.stringify(value)
     } catch {
-      // 本地存储异常通过 memoryFallback 兜底静默处理
+      return
     }
+    if (this.isClient()) {
+      try {
+        window.localStorage.setItem(rawKey, jsonStr)
+        this.memoryFallback.delete(rawKey)
+        return
+      } catch {
+        // 本地存储异常通过 memoryFallback 兜底静默处理
+      }
+    }
+    this.memoryFallback.set(rawKey, jsonStr)
   }
 
   remove(key: string): void {
@@ -228,6 +235,42 @@ class LocalStorageAdapter {
         // 忽略移除异常
       }
     }
+  }
+
+  keys(): string[] {
+    const out = new Set<string>()
+    if (this.isClient()) {
+      try {
+        for (let i = 0; i < window.localStorage.length; i++) {
+          const k = window.localStorage.key(i)
+          if (k && k.startsWith(this.prefix)) {
+            out.add(k.slice(this.prefix.length))
+          }
+        }
+      } catch {
+        // 忽略枚举异常
+      }
+    }
+    for (const k of this.memoryFallback.keys()) {
+      if (k.startsWith(this.prefix)) {
+        out.add(k.slice(this.prefix.length))
+      }
+    }
+    return [...out]
+  }
+
+  memoryStats(): { entries: number; approxBytes: number } {
+    let approxBytes = 0
+    for (const [k, v] of this.memoryFallback.entries()) {
+      approxBytes += (k.length + v.length) * 2
+    }
+    return { entries: this.memoryFallback.size, approxBytes }
+  }
+
+  clearMemoryFallback(): number {
+    const count = this.memoryFallback.size
+    this.memoryFallback.clear()
+    return count
   }
 }
 
@@ -386,6 +429,16 @@ export class NeonRepository {
   /** SSR 环境守卫 */
   private isClient(): boolean {
     return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
+  }
+
+  /** 内存兜底缓存观测统计（当 localStorage 正常写入时恒为 0） */
+  public memoryStats(): { entries: number; approxBytes: number } {
+    return this.storage.memoryStats()
+  }
+
+  /** 清空内存兜底缓存 */
+  public clearMemoryFallback(): number {
+    return this.storage.clearMemoryFallback()
   }
 
   // ----------------------------------------------------------------------------

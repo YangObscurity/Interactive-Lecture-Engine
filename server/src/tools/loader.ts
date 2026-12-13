@@ -163,24 +163,93 @@ export function resolveReadableTiers(
   return [...out]
 }
 
+export const DEFAULT_LECTURES_CACHE_MAX_ENTRIES = 2
+export const DEFAULT_LECTURES_CACHE_TTL_MS = 10 * 60 * 1000
+
+export interface ToolDataStoreOptions {
+  serverRoot?: string
+  cwd?: string
+  /** Maximum number of tiers kept in `lecturesCache` (LRU). Defaults to 2. */
+  lecturesCacheMaxEntries?: number
+  /** Idle TTL in milliseconds before a cached tier `lectures.json` is evicted. Defaults to 10 minutes. */
+  lecturesCacheTtlMs?: number
+  /** Injectable clock for deterministic TTL tests. Defaults to `Date.now`. */
+  now?: () => number
+  /** Injectable UTF-8 reader for deterministic reload tests. Defaults to `readFileSync(p, 'utf8')`. */
+  readFileUtf8?: (filePath: string) => string
+}
+
+export interface LecturesCacheStats {
+  entries: number
+  maxEntries: number
+  ttlMs: number
+  keys: string[]
+}
+
 interface CachedFile<T> {
   mtimeMs: number
   size: number
   value: T
 }
 
+interface CachedLectureFile extends CachedFile<LecturesFile> {
+  lastAccessedAt: number
+}
+
+function normalizeMaxEntries(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return DEFAULT_LECTURES_CACHE_MAX_ENTRIES
+  return Math.max(0, Math.floor(value))
+}
+
+function normalizeTtlMs(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_LECTURES_CACHE_TTL_MS
+  if (value === Infinity) return Infinity
+  if (!Number.isFinite(value)) return DEFAULT_LECTURES_CACHE_TTL_MS
+  return Math.max(0, value)
+}
+
 export class ToolDataStore {
   private readonly distDir: string
+  private readonly lecturesCacheMaxEntries: number
+  private readonly lecturesCacheTtlMs: number
+  private readonly now: () => number
+  private readonly readFileUtf8: (filePath: string) => string
   private tiersCache: CachedFile<TiersFile> | null = null
   private readonly conceptsCache = new Map<string, CachedFile<ConceptsFile>>()
-  private readonly lecturesCache = new Map<string, CachedFile<LecturesFile>>()
+  private readonly lecturesCache = new Map<string, CachedLectureFile>()
 
-  constructor(configuredDistDir: string | null | undefined, options?: { serverRoot?: string; cwd?: string }) {
+  constructor(configuredDistDir: string | null | undefined, options?: ToolDataStoreOptions) {
     this.distDir = resolveSiteDistDir(configuredDistDir, options)
+    this.lecturesCacheMaxEntries = normalizeMaxEntries(options?.lecturesCacheMaxEntries)
+    this.lecturesCacheTtlMs = normalizeTtlMs(options?.lecturesCacheTtlMs)
+    this.now = options?.now ?? Date.now
+    this.readFileUtf8 = options?.readFileUtf8 ?? ((filePath) => readFileSync(filePath, 'utf8'))
   }
 
   getDistDir(): string {
     return this.distDir
+  }
+
+  getLecturesCacheStats(): LecturesCacheStats {
+    return {
+      entries: this.lecturesCache.size,
+      maxEntries: this.lecturesCacheMaxEntries,
+      ttlMs: this.lecturesCacheTtlMs,
+      keys: [...this.lecturesCache.keys()],
+    }
+  }
+
+  /** Evict any `lecturesCache` entries idle longer than `lecturesCacheTtlMs`. Returns evicted count. */
+  pruneExpiredLectures(nowMs: number = this.now()): number {
+    if (this.lecturesCacheTtlMs === Infinity) return 0
+    let evicted = 0
+    for (const [key, entry] of this.lecturesCache) {
+      if (nowMs - entry.lastAccessedAt > this.lecturesCacheTtlMs) {
+        this.lecturesCache.delete(key)
+        evicted++
+      }
+    }
+    return evicted
   }
 
   loadTiers(): TiersFile {
@@ -219,6 +288,9 @@ export class ToolDataStore {
 
   loadLecturesForTier(tier: TierEntry): LectureRecord[] {
     const filePath = resolve(tierToolsDir(this.distDir, tier), 'lectures.json')
+    const nowMs = this.now()
+    this.pruneExpiredLectures(nowMs)
+
     if (!existsSync(filePath)) {
       this.lecturesCache.delete(filePath)
       return []
@@ -226,11 +298,29 @@ export class ToolDataStore {
     const stat = statSync(filePath)
     const cached = this.lecturesCache.get(filePath)
     if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      // Refresh LRU recency and idle timestamp on hit
+      this.lecturesCache.delete(filePath)
+      cached.lastAccessedAt = nowMs
+      this.lecturesCache.set(filePath, cached)
       return cached.value.tier === tier.id ? cached.value.lectures : []
     }
-    const raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+
+    this.lecturesCache.delete(filePath)
+    const raw = JSON.parse(this.readFileUtf8(filePath)) as unknown
     const value = lecturesFileSchema.parse(raw)
-    this.lecturesCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, value })
+    if (this.lecturesCacheMaxEntries > 0) {
+      while (this.lecturesCache.size >= this.lecturesCacheMaxEntries) {
+        const oldestKey = this.lecturesCache.keys().next().value
+        if (oldestKey === undefined) break
+        this.lecturesCache.delete(oldestKey)
+      }
+      this.lecturesCache.set(filePath, {
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        value,
+        lastAccessedAt: nowMs,
+      })
+    }
     return value.tier === tier.id ? value.lectures : []
   }
 

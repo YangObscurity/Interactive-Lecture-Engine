@@ -34,6 +34,34 @@ export const SLOT_NAMES = [
 ] as const
 export type SlotName = (typeof SLOT_NAMES)[number]
 
+/** Slots rendered in initial SSR HTML (statically bundled for the site default theme). */
+export const SSR_STATIC_SLOTS = [
+  'SidebarStatus',
+  'AtlasCenter',
+  'AtlasCategory',
+  'AtlasGroup',
+  'AtlasPhase',
+  'AtlasLecture',
+  'AtlasLink',
+  'GroupCard',
+  'GroupMap',
+  'LectureTitleBlock',
+  'NavCourseMenu',
+] as const
+export type SsrStaticSlotName = (typeof SSR_STATIC_SLOTS)[number]
+
+/** Slots deferred from global entry (`theme.*.js`) and loaded on demand via `SLOT_COMPONENTS`. */
+export const DEFERRED_SLOTS = [
+  'CanvasGroup',
+  'CanvasNode',
+  'CanvasEdge',
+  'CanvasBackdrop',
+  'FigureFrame',
+  'QuizHeader',
+  'SearchPanel',
+] as const
+export type DeferredSlotName = (typeof DEFERRED_SLOTS)[number]
+
 /** Slots named in the slot design that are not implemented yet. A pack cannot use them. */
 export const RESERVED_SLOT_NAMES = [] as const
 

@@ -1,11 +1,19 @@
 /**
  * P4b: client composition & loader of pre-computed canvas layouts across P3b access tiers.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { emptyCanvasBundle, type CanvasBundle, type CanvasTierSlice } from '../../docs/.vitepress/curriculum/canvasTypes'
 import { runCanvasWorker } from '../../docs/.vitepress/curriculum/canvasNode.mts'
+import { configureAccess } from '../../docs/.vitepress/theme/access/store'
+import { reclamationManager } from '../../docs/.vitepress/theme/core/reclamation'
 import { composeCanvas } from '../../docs/.vitepress/theme/curriculum/canvasCompose'
-import { loadCanvasWith, type CanvasLoadDeps } from '../../docs/.vitepress/theme/curriculum/canvasLoader'
+import {
+  __resetCanvasCacheForTests,
+  CANVAS_ROUTE_GRACE_MS,
+  loadCanvas,
+  loadCanvasWith,
+  type CanvasLoadDeps,
+} from '../../docs/.vitepress/theme/curriculum/canvasLoader'
 import type { AccessDeps, AccessResult } from '../../docs/.vitepress/theme/access/resolve'
 
 function makeSlice(tier: string, withInlineIds: string[], ownIds: string[], edges: Array<[string, string]>, ownCatOffset = 1): CanvasTierSlice {
@@ -98,5 +106,52 @@ describe('composeCanvas & loadCanvasWith', () => {
       [],
     )
     expect(broken).toEqual(emptyCanvasBundle())
+  })
+})
+
+describe('canvasLoader reclamation', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    __resetCanvasCacheForTests()
+    configureAccess({ siteData: { value: {} }, withBase: (p) => p })
+  })
+
+  it('caches in canvas pool, evicts 60s after leaving home (cancelled on re-entry), and clears on access change / idle off-home', async () => {
+    vi.useFakeTimers()
+    __resetCanvasCacheForTests()
+    configureAccess({ siteData: { value: {} }, withBase: (p) => p })
+
+    await loadCanvas([])
+    const before = reclamationManager.describe().pools.canvas
+    expect(before.entries).toBe(1)
+    expect(before.maxEntries).toBe(1)
+    expect(before.approxBytes).toBeGreaterThan(0)
+
+    // Leaving home starts 60s grace timer; re-entering cancels it
+    reclamationManager.onRouteLeave('/', '/mea/')
+    vi.advanceTimersByTime(CANVAS_ROUTE_GRACE_MS - 1_000)
+    expect(reclamationManager.describe().pools.canvas.entries).toBe(1)
+    reclamationManager.onRouteLeave('/mea/', '/')
+    vi.advanceTimersByTime(CANVAS_ROUTE_GRACE_MS + 5_000)
+    expect(reclamationManager.describe().pools.canvas.entries).toBe(1)
+
+    // Leaving home again and letting grace timer expire evicts canvas
+    reclamationManager.onRouteLeave('/', '/mea/L01')
+    vi.advanceTimersByTime(CANVAS_ROUTE_GRACE_MS)
+    const afterTimer = reclamationManager.describe().pools.canvas
+    expect(afterTimer.entries).toBe(0)
+    expect(afterTimer.evictions).toBeGreaterThanOrEqual(1)
+
+    // Re-load then test trim('idle') off-home and onAccessChange
+    await loadCanvas([])
+    expect(reclamationManager.describe().pools.canvas.entries).toBe(1)
+    reclamationManager.onRouteLeave('/', '/mea/')
+    reclamationManager.trim('idle')
+    expect(reclamationManager.describe().pools.canvas.entries).toBe(0)
+
+    await loadCanvas([])
+    expect(reclamationManager.describe().pools.canvas.entries).toBe(1)
+    reclamationManager.onAccessChange(2)
+    expect(reclamationManager.describe().pools.canvas.entries).toBe(0)
   })
 })

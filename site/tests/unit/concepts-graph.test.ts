@@ -49,6 +49,8 @@ import {
 import {
   buildToolFiles,
   toolTiersOf,
+  writeToolFiles,
+  type LectureToolSource,
   type ToolConceptsFile,
   type ToolLecturesFile,
   type ToolTiersFile,
@@ -524,6 +526,54 @@ describe('per-tier tool files', () => {
     expect(lecs.lectures.map((l) => l.route)).toEqual(['/g01/L01'])
     const concepts = JSON.parse(files.get('tools/concepts.json') as string) as ToolConceptsFile
     expect(concepts.concepts[0]!.lectures).toEqual([{ route: '/g01/L01', id: 'G01-L01', title: 'Public lecture', count: 2 }])
+  })
+
+  it('writeToolFiles writes sequentially to disk with byte-for-byte parity to buildToolFiles (including lazy-read metadata mode)', async () => {
+    const { docs } = makeSite()
+    const { records, lectures } = loadAll(docs)
+    const md = await createAnchorParser(docs)
+    const generatedAt = '2026-12-13T00:00:00.000Z'
+    const expected = buildToolFiles({ records, lectures, accessPlan: PLAN, localeKeys: [], md, generatedAt })
+
+    // 1. Standard LectureFileEntry[] input
+    const outDir1 = fs.mkdtempSync(path.join(os.tmpdir(), 'k1-write-tools-1-'))
+    roots.push(outDir1)
+    const sizes1 = writeToolFiles(outDir1, { records, lectures, accessPlan: PLAN, localeKeys: [], md, generatedAt })
+    expect([...sizes1.keys()].sort()).toEqual([...expected.keys()].sort())
+    for (const [rel, expectedBody] of expected) {
+      const actualBody = fs.readFileSync(path.join(outDir1, rel), 'utf8')
+      expect(actualBody).toBe(expectedBody)
+      expect(sizes1.get(rel)).toBe(Buffer.byteLength(expectedBody, 'utf8'))
+    }
+
+    // 2. Metadata-only LectureToolSource[] (raw omitted) + prebuilt graph
+    const outDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'k1-write-tools-2-'))
+    roots.push(outDir2)
+    const graph = buildGraphFromRecords(records, lectures)
+    const lectureMetaOnly: LectureToolSource[] = lectures.map((l) => ({
+      absPath: l.absPath,
+      relDocsPath: l.relDocsPath,
+      urlPath: l.urlPath,
+      groupId: l.groupId,
+      tier: l.tier,
+      code: l.code,
+      title: l.title,
+    }))
+    const sizes2 = writeToolFiles(outDir2, {
+      records,
+      lectures: lectureMetaOnly,
+      accessPlan: PLAN,
+      localeKeys: [],
+      md,
+      generatedAt,
+      graph,
+    })
+    expect([...sizes2.keys()].sort()).toEqual([...expected.keys()].sort())
+    for (const [rel, expectedBody] of expected) {
+      const actualBody = fs.readFileSync(path.join(outDir2, rel), 'utf8')
+      expect(actualBody).toBe(expectedBody)
+      expect(sizes2.get(rel)).toBe(Buffer.byteLength(expectedBody, 'utf8'))
+    }
   })
 })
 

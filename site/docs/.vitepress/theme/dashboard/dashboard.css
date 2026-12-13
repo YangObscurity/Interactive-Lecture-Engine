@@ -343,7 +343,69 @@
 .lec-dashboard .db-toast { position: fixed; left: 50%; bottom: 18px; z-index: 50; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; max-width: min(92vw, 520px); padding: 8px 14px; border: 1px solid var(--lec-text); border-radius: var(--db-r); background: var(--lec-surface); color: var(--lec-text); font-size: 13px; transition: opacity var(--lec-dur-base) var(--lec-ease-out), transform var(--lec-dur-base) var(--lec-ease-out); }
 .lec-dashboard .db-toast.on { opacity: 1; transform: translate(-50%, 0); }
 
+/* ── gallery panel (migrated from DashboardGalleryPanel.vue scoped styles) ── */
+.lec-dashboard .db-gal .db-panel,
+.lec-dashboard .db-gal .db-stat-card { background: var(--lec-surface); border: 1px solid var(--lec-border); border-radius: var(--lec-radius-2); padding: 1rem; }
+.lec-dashboard .db-gal .db-section-title { margin: 0 0 0.75rem; font-size: 1.08rem; font-family: var(--lec-font-heading); }
+.lec-dashboard .db-gal .db-muted { color: var(--lec-text-muted); font-size: 0.88rem; margin: 0; }
+.lec-dashboard .db-gal .db-err-text { color: var(--lec-danger); font-size: 0.88rem; }
+.lec-dashboard .db-gal .db-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.9rem; }
+.lec-dashboard .db-gal .db-stat-card { display: flex; flex-direction: column; gap: 0.35rem; }
+.lec-dashboard .db-gal .db-stat-label { color: var(--lec-text-muted); font-size: 0.82rem; }
+.lec-dashboard .db-gal .db-stat-value { font-size: 1.45rem; font-family: var(--lec-font-mono); }
+.lec-dashboard .db-gal-stats { margin: var(--lec-space-4) 0; }
+.lec-dashboard .db-gal-filters { display: flex; flex-wrap: wrap; gap: var(--lec-space-2); margin-bottom: var(--lec-space-4); }
+.lec-dashboard .db-gal-ctl { font: inherit; font-size: 13px; padding: 6px 10px; border: var(--lec-line-hair) solid var(--lec-border); border-radius: var(--lec-radius-1); background: var(--lec-bg); color: var(--lec-text); }
+.lec-dashboard .db-gal-search { flex: 1 1 220px; min-width: 180px; }
+.lec-dashboard .db-gal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--lec-space-4); }
+.lec-dashboard .db-gal-card { display: flex; flex-direction: column; text-align: left; padding: var(--lec-space-3); border: var(--lec-line-hair) solid var(--lec-border); border-radius: var(--lec-radius-2); background: var(--lec-bg); color: var(--lec-text); cursor: pointer; transition: border-color 0.15s ease; }
+.lec-dashboard .db-gal-card:hover { border-color: var(--lec-accent); }
+.lec-dashboard .db-gal-thumb { width: 100%; height: 150px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: var(--lec-radius-1); background: var(--lec-surface); margin-bottom: var(--lec-space-2); }
+html.dark .lec-dashboard .db-gal-thumb[data-format='raster'],
+html.dark .lec-dashboard .db-gal-lb-media[data-format='raster'] { background: var(--lec-text); border: var(--lec-line-hair) solid var(--lec-border); padding: var(--lec-space-1); }
+.lec-dashboard .db-gal-thumb img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+.lec-dashboard .db-gal-body { display: flex; flex-direction: column; gap: 4px; }
+.lec-dashboard .db-gal-title { font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--lec-text); }
+.lec-dashboard .db-gal-src { font-size: 12px; color: var(--lec-text-muted); }
+.lec-dashboard .db-gal-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.lec-dashboard .db-gal-pill { font-size: 11px; padding: 2px 6px; border-radius: var(--lec-radius-1); border: var(--lec-line-hair) solid var(--lec-border); }
+.lec-dashboard .db-gal-pill.is-ok { background: var(--lec-accent-tint); color: var(--lec-accent); border-color: var(--lec-accent); }
+.lec-dashboard .db-gal-pill.is-muted { background: var(--lec-surface); color: var(--lec-text-muted); }
+.lec-dashboard .db-gal-lb { max-width: min(760px, 94vw); width: 100%; padding: 0; border: var(--lec-line-hair) solid var(--lec-border); border-radius: var(--lec-radius-2); background: var(--lec-surface); color: var(--lec-text); }
+.lec-dashboard .db-gal-lb::backdrop { background: color-mix(in srgb, var(--lec-text) 45%, transparent); }
+.lec-dashboard .db-gal-lb-panel { display: flex; flex-direction: column; gap: var(--lec-space-3); padding: var(--lec-space-4); }
+.lec-dashboard .db-gal-lb-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--lec-space-3); }
+.lec-dashboard .db-gal-lb-media { display: flex; justify-content: center; max-height: 45vh; overflow: hidden; border-radius: var(--lec-radius-1); background: var(--lec-bg); padding: var(--lec-space-2); }
+.lec-dashboard .db-gal-lb-media img { max-width: 100%; max-height: 42vh; width: auto; height: auto; object-fit: contain; }
+.lec-dashboard .db-gal-lb-meta { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 13px; }
+.lec-dashboard .db-gal-lb-meta dt { color: var(--lec-text-muted); font-weight: 600; }
+.lec-dashboard .db-gal-lb-meta dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.lec-dashboard .db-gal-lb-links { display: flex; flex-direction: column; gap: 3px; }
+.lec-dashboard .db-gal-lb-links a { color: var(--lec-accent); }
+.lec-dashboard .db-gal-lb-foot { display: flex; justify-content: flex-end; gap: var(--lec-space-2); }
+
+/* ── concepts panel (migrated from DashboardConceptsPanel.vue scoped styles) ── */
+.lec-dashboard .dc-counts { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.lec-dashboard .dc-split { display: grid; grid-template-columns: minmax(15rem, 22rem) 1fr; gap: 1rem; margin-top: 0.85rem; }
+@media (max-width: 780px) { .lec-dashboard .dc-split { grid-template-columns: 1fr; } }
+.lec-dashboard .dc-list { display: grid; gap: 0.5rem; align-content: start; }
+.lec-dashboard .dc-row { text-align: left; padding: 0.65rem 0.75rem; border: var(--lec-line-hair) solid var(--lec-border); border-radius: var(--lec-radius-1); background: var(--lec-bg); color: var(--lec-text); cursor: pointer; display: grid; gap: 0.3rem; }
+.lec-dashboard .dc-row.is-active { border-color: var(--lec-accent); background: var(--lec-accent-tint); }
+.lec-dashboard .dc-row-top { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.88rem; }
+.lec-dashboard .dc-row-meta { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.75rem; color: var(--lec-text-muted); }
+.lec-dashboard .dc-view { padding: 0.9rem 1rem; border: var(--lec-line-hair) solid var(--lec-border); border-radius: var(--lec-radius-2); background: var(--lec-bg); }
+.lec-dashboard .dc-detail-title { margin: 0 0 0.25rem; font-family: var(--lec-font-heading); font-size: 1.08rem; }
+.lec-dashboard .dc-summary { margin: 0.55rem 0 0.75rem; font-size: 0.88rem; }
+.lec-dashboard .dc-sub { margin: 0 0 0.35rem; font-size: 0.82rem; font-weight: 600; }
+.lec-dashboard .dc-choice { display: flex; align-items: flex-start; gap: 0.4rem; font-size: 0.8rem; margin-bottom: 0.3rem; }
+
 /* ── datasheet skin: its own shapes (原型 「SKIN: datasheet」 block) ── */
+html.lec-theme-switching .db-shell {
+  transition:
+    background-color var(--lec-dur-fast) var(--lec-ease-in-out),
+    color var(--lec-dur-fast) var(--lec-ease-in-out),
+    border-color var(--lec-dur-fast) var(--lec-ease-in-out);
+}
 [data-lec-theme='datasheet'] .lec-dashboard { --db-r: var(--lec-radius-1, 2px); --db-r-sm: 1px; --db-pill: 1px; }
 /* nav: dashed rows, current item = 4px text bar on surface, mono group titles under a 1px text rule */
 [data-lec-theme='datasheet'] .lec-dashboard .db-nav { gap: 0; }
