@@ -269,14 +269,23 @@ describe('cross-theme button & badge contrast guards', () => {
         const chipText = res.tokens['--lec-chip-text'] ?? '#FFFFFF'
         expect(onAccent).toBeTruthy()
         expect(accent).toBeTruthy()
+        expect(contrast(res.textHex, res.bgHex), `text vs bg @${hue}/${lightness}`).toBeGreaterThanOrEqual(7.0)
+        expect(contrast(res.textHex, res.surfaceHex), `text vs surface @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(res.mutedHex, res.bgHex), `muted vs bg @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(res.mutedHex, res.surfaceHex), `muted vs surface @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(res.accentHex, res.bgHex), `accent vs bg @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(res.accentHex, res.surfaceHex), `accent vs surface @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
         expect(contrast(onAccent, accent), `accent @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
         expect(contrast(onAccent, danger), `danger @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
         expect(contrast(chipText, chip), `chip @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
         if (res.dark) {
           const warning = res.tokens['--lec-warning'] ?? ''
           const doneText = res.tokens['--lec-done-text'] ?? ''
+          expect(contrast(danger, res.bgHex), `danger vs bg @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
           expect(contrast(danger, res.surfaceHex), `danger vs surface @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
+          expect(contrast(warning, res.bgHex), `warning vs bg @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
           expect(contrast(warning, res.surfaceHex), `warning vs surface @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
+          expect(contrast(doneText, res.bgHex), `done-text vs bg @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
           expect(contrast(doneText, res.surfaceHex), `done-text vs surface @${hue}/${lightness}`).toBeGreaterThanOrEqual(4.5)
         }
 

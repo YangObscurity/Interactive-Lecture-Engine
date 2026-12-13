@@ -8,6 +8,7 @@ import {
   edgeStyleOf,
   groupLinks,
   indexCurriculum,
+  isInGraph,
   isReady,
   lanesOf,
   lecStatusOf,
@@ -86,6 +87,42 @@ describe('index and readiness', () => {
     const after = readySet(ids, idx, allRead({ 'a-l01': 'read', 'a-l02': 'read', 'b-l01': 'read' }))
     expect([...before]).toEqual(['a-l02'])
     expect(newlyReady(before, after).sort()).toEqual(['a-l03', 'a-l05'])
+  })
+  it('isInGraph and isReady exclude unmapped lectures inside partially mapped groups while keeping node-mapped lectures', () => {
+    const partialGroup: CurriculumGroup = {
+      id: 'P',
+      dir: 'p',
+      title: 'P title',
+      category: '',
+      catSlot: 1,
+      phases: [],
+      lectures: [
+        { id: 'p-l01', n: 1, title: 'edge start', link: '/p/L1' },
+        { id: 'p-l02', n: 2, title: 'edge end', link: '/p/L2' },
+        { id: 'p-l03', n: 3, title: 'isolated mapped node', link: '/p/L3', node: 'N99' },
+        { id: 'p-l04', n: 4, title: 'unmapped lecture', link: '/p/L4' },
+      ],
+    }
+    const unmappedGroup = group('U', 2)
+    const partialIdx = indexCurriculum({
+      version: 1,
+      locale: 'root',
+      groups: [partialGroup, unmappedGroup],
+      edges: [['p-l01', 'p-l02']],
+      stats: { groups: 2, lectures: 6, edges: 1 },
+    })
+    expect(isInGraph('p-l01', partialIdx)).toBe(true)
+    expect(isInGraph('p-l02', partialIdx)).toBe(true)
+    expect(isInGraph('p-l03', partialIdx)).toBe(true)
+    expect(isInGraph('p-l04', partialIdx)).toBe(false)
+    expect(isInGraph('u-l01', partialIdx)).toBe(false)
+
+    expect(isReady('p-l01', partialIdx, allRead({}))).toBe(true)
+    expect(isReady('p-l02', partialIdx, allRead({}))).toBe(false)
+    expect(isReady('p-l02', partialIdx, allRead({ 'p-l01': 'read' }))).toBe(true)
+    expect(isReady('p-l03', partialIdx, allRead({}))).toBe(true)
+    expect(isReady('p-l04', partialIdx, allRead({}))).toBe(false)
+    expect(isReady('u-l01', partialIdx, allRead({}))).toBe(false)
   })
 })
 
