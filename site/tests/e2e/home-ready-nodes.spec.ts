@@ -215,6 +215,10 @@ test.describe('HomeReadyNodes: render, placement, filtering, navigation & exclus
     pageErrors,
     consoleErrors,
   }) => {
+    test.skip(
+      test.info().project.name === 'dev',
+      'built site only: the temp-group injection rewrites production asset chunks under /assets/',
+    )
     let patchedChunks = 0
     await page.route('**/assets/**/*.js', async (route) => {
       try {
