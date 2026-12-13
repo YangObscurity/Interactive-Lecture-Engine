@@ -181,27 +181,38 @@ function hslToRgb(hue: number, satPct: number, lightPct: number): Rgb {
   }
 }
 
-function searchContrast(
+function searchContrastDual(
   from: number,
   to: number,
   step: number,
   hue: number,
   satPct: number,
   bgHex: string,
-  minContrast: number,
-): { hex: string; ratio: number; ok: boolean } {
+  surfaceHex: string,
+  minBgContrast: number,
+  minSurfaceContrast: number,
+): { hex: string; bgRatio: number; surfaceRatio: number; ratio: number; ok: boolean } {
   let lastHex = toHex(hslToRgb(hue, satPct, to))
-  let lastRatio = contrast(lastHex, bgHex)
+  let lastBgRatio = contrast(lastHex, bgHex)
+  let lastSurfaceRatio = contrast(lastHex, surfaceHex)
   for (let l = from; step > 0 ? l <= to : l >= to; l += step) {
     const hex = toHex(hslToRgb(hue, satPct, l))
-    const ratio = contrast(hex, bgHex)
+    const bgRatio = contrast(hex, bgHex)
+    const surfaceRatio = contrast(hex, surfaceHex)
     lastHex = hex
-    lastRatio = ratio
-    if (ratio >= minContrast) {
-      return { hex, ratio, ok: true }
+    lastBgRatio = bgRatio
+    lastSurfaceRatio = surfaceRatio
+    if (bgRatio >= minBgContrast && surfaceRatio >= minSurfaceContrast) {
+      return { hex, bgRatio, surfaceRatio, ratio: Math.min(bgRatio, surfaceRatio), ok: true }
     }
   }
-  return { hex: lastHex, ratio: lastRatio, ok: lastRatio >= minContrast }
+  return {
+    hex: lastHex,
+    bgRatio: lastBgRatio,
+    surfaceRatio: lastSurfaceRatio,
+    ratio: Math.min(lastBgRatio, lastSurfaceRatio),
+    ok: lastBgRatio >= minBgContrast && lastSurfaceRatio >= minSurfaceContrast,
+  }
 }
 
 function mixHex(fgHex: string, bgHex: string, weight: number): string {
@@ -226,14 +237,14 @@ export function computeCustomTint(hue: number, lightness: number): CustomTintRes
   const borderHex = toHex(hslToRgb(cleanHue, 22, clamp(dark ? cleanLightness + 12 : cleanLightness - 14, 2, 98)))
 
   const textRes = dark
-    ? searchContrast(80, 98, 2, cleanHue, 18, bgHex, CUSTOM_TINT_TEXT_CONTRAST)
-    : searchContrast(30, 4, -2, cleanHue, 18, bgHex, CUSTOM_TINT_TEXT_CONTRAST)
+    ? searchContrastDual(80, 98, 2, cleanHue, 18, bgHex, surfaceHex, CUSTOM_TINT_TEXT_CONTRAST, CUSTOM_TINT_MIN_CONTRAST)
+    : searchContrastDual(30, 4, -2, cleanHue, 18, bgHex, surfaceHex, CUSTOM_TINT_TEXT_CONTRAST, CUSTOM_TINT_MIN_CONTRAST)
   const mutedRes = dark
-    ? searchContrast(56, 96, 2, cleanHue, 12, bgHex, CUSTOM_TINT_MIN_CONTRAST)
-    : searchContrast(44, 4, -2, cleanHue, 12, bgHex, CUSTOM_TINT_MIN_CONTRAST)
+    ? searchContrastDual(56, 96, 2, cleanHue, 12, bgHex, surfaceHex, CUSTOM_TINT_MIN_CONTRAST, CUSTOM_TINT_MIN_CONTRAST)
+    : searchContrastDual(44, 4, -2, cleanHue, 12, bgHex, surfaceHex, CUSTOM_TINT_MIN_CONTRAST, CUSTOM_TINT_MIN_CONTRAST)
   const accentRes = dark
-    ? searchContrast(62, 92, 2, 220, 75, bgHex, CUSTOM_TINT_MIN_CONTRAST)
-    : searchContrast(44, 10, -2, 220, 70, bgHex, CUSTOM_TINT_MIN_CONTRAST)
+    ? searchContrastDual(62, 92, 2, 220, 75, bgHex, surfaceHex, CUSTOM_TINT_MIN_CONTRAST, CUSTOM_TINT_MIN_CONTRAST)
+    : searchContrastDual(44, 10, -2, 220, 70, bgHex, surfaceHex, CUSTOM_TINT_MIN_CONTRAST, CUSTOM_TINT_MIN_CONTRAST)
 
   const accentTintHex = mixHex(accentRes.hex, bgHex, dark ? 0.18 : 0.12)
   const onAccentHex = contrast('#FFFFFF', accentRes.hex) >= contrast('#111827', accentRes.hex) ? '#FFFFFF' : '#111827'
@@ -255,9 +266,9 @@ export function computeCustomTint(hue: number, lightness: number): CustomTintRes
     '--lec-on-accent': onAccentHex,
   }
   if (dark) {
-    const dangerRes = searchContrast(66, 94, 2, 4, 85, surfaceHex, CUSTOM_TINT_MIN_CONTRAST)
-    const warningRes = searchContrast(62, 92, 2, 40, 82, surfaceHex, CUSTOM_TINT_MIN_CONTRAST)
-    const doneRes = searchContrast(60, 92, 2, 145, 58, surfaceHex, CUSTOM_TINT_MIN_CONTRAST)
+    const dangerRes = searchContrastDual(66, 94, 2, 4, 85, bgHex, surfaceHex, CUSTOM_TINT_MIN_CONTRAST, CUSTOM_TINT_MIN_CONTRAST)
+    const warningRes = searchContrastDual(62, 92, 2, 40, 82, bgHex, surfaceHex, CUSTOM_TINT_MIN_CONTRAST, CUSTOM_TINT_MIN_CONTRAST)
+    const doneRes = searchContrastDual(60, 92, 2, 145, 58, bgHex, surfaceHex, CUSTOM_TINT_MIN_CONTRAST, CUSTOM_TINT_MIN_CONTRAST)
     tokens['--lec-danger'] = dangerRes.hex
     tokens['--lec-warning'] = warningRes.hex
     tokens['--lec-done'] = doneRes.hex
@@ -280,7 +291,7 @@ export function computeCustomTint(hue: number, lightness: number): CustomTintRes
     accentHex: accentRes.hex,
     accentTintHex,
     onAccentHex,
-    textRatio: textRes.ratio,
+    textRatio: textRes.bgRatio,
     mutedRatio: mutedRes.ratio,
     accentRatio: accentRes.ratio,
     minRatio,

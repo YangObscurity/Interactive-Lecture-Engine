@@ -2,13 +2,13 @@
  * home/readyNodes.ts - pure domain projection for the home page "Ready to start" module.
  *
  * Pure TypeScript: zero Vue, zero DOM, zero Node imports.
- * Reuses `indexCurriculum`, `isReady`, and `lecStatusOf` from `../group/model`, and excludes
+ * Reuses `indexCurriculum`, `isInGraph`, `isReady`, and `lecStatusOf` from `../group/model`, and excludes
  * temporary groups (`temp: true`) before indexing so temp groups never appear in ready nodes,
  * never count toward eligible/completed/in-progress totals, and never block non-temp lectures via
  * stray cross-group edges.
  */
 import type { CurriculumData } from '../../curriculum/data'
-import { indexCurriculum, isReady, lecStatusOf, type LecStatus } from '../group/model'
+import { indexCurriculum, isInGraph, isReady, lecStatusOf, type LecStatus } from '../group/model'
 import type { ProgressStatus } from '../progress/types'
 import { CATEGORY_SLOTS } from '../tokens/contract'
 
@@ -122,11 +122,7 @@ export function buildReadyNodes(
       Number.isInteger(g.catSlot) && g.catSlot >= 1 ? ((g.catSlot - 1) % CATEGORY_SLOTS) + 1 : 1
     const sortedLectures = [...g.lectures].sort((a, b) => a.n - b.n)
     for (const l of sortedLectures) {
-      const inGraph =
-        l.node !== undefined ||
-        (index.rel.pre.get(l.id)?.length ?? 0) > 0 ||
-        (index.rel.post.get(l.id)?.length ?? 0) > 0
-      if (!inGraph) continue
+      if (!isInGraph(l.id, index)) continue
 
       const st = lecStatus(l.id)
       eligibleTotal++

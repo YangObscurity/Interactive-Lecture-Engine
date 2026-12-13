@@ -206,14 +206,14 @@ export function headScript(rt: ThemeRuntime): string {
     `if(H<60){r=C;g=X}else if(H<120){r=X;g=C}else if(H<180){g=C;b=X}else if(H<240){g=X;b=C}else if(H<300){r=X;b=C}else{r=C;b=X}` +
     `return[Math.round(cl((r+M)*255,0,255)),Math.round(cl((g+M)*255,0,255)),Math.round(cl((b+M)*255,0,255))]}` +
     `function hx(a){return'#'+((1<<24)+(a[0]<<16)+(a[1]<<8)+a[2]).toString(16).slice(1).toUpperCase()}` +
-    `function sr(f,to,st,H,S,bg,m){for(var x=f;st>0?x<=to:x>=to;x+=st){var q=rgb(H,S,x);if(cr2(q,bg)>=m)return q}return null}` +
+    `function sr2(f,to,st,H,S,bg,sf,mb,ms){for(var x=f;st>0?x<=to:x>=to;x+=st){var q=rgb(H,S,x);if(cr2(q,bg)>=mb&&cr2(q,sf)>=ms)return q}return null}` +
     `var bg=rgb(h,35,l),sf=rgb(h,32,cl(cdk?l+4:l-4,2,98)),bd=rgb(h,22,cl(cdk?l+12:l-14,2,98));` +
-    `var tx=cdk?sr(80,98,2,h,18,bg,7):sr(30,4,-2,h,18,bg,7),mu=cdk?sr(56,96,2,h,12,bg,4.5):sr(44,4,-2,h,12,bg,4.5),ac=cdk?sr(62,92,2,220,75,bg,4.5):sr(44,10,-2,220,70,bg,4.5);` +
+    `var tx=cdk?sr2(80,98,2,h,18,bg,sf,7,4.5):sr2(30,4,-2,h,18,bg,sf,7,4.5),mu=cdk?sr2(56,96,2,h,12,bg,sf,4.5,4.5):sr2(44,4,-2,h,12,bg,sf,4.5,4.5),ac=cdk?sr2(62,92,2,220,75,bg,sf,4.5,4.5):sr2(44,10,-2,220,70,bg,sf,4.5,4.5);` +
     `if(tx&&mu&&ac){var w=cdk?0.18:0.12,at=[Math.round(ac[0]*w+bg[0]*(1-w)),Math.round(ac[1]*w+bg[1]*(1-w)),Math.round(ac[2]*w+bg[2]*(1-w))],oa=cr2([255,255,255],ac)>=cr2([17,24,39],ac)?'#FFFFFF':'#111827';` +
     `d.style.setProperty('--lec-bg',hx(bg));d.style.setProperty('--lec-surface',hx(sf));d.style.setProperty('--lec-border',hx(bd));` +
     `d.style.setProperty('--lec-text',hx(tx));d.style.setProperty('--lec-text-muted',hx(mu));d.style.setProperty('--lec-accent',hx(ac));` +
     `d.style.setProperty('--lec-accent-tint',hx(at));d.style.setProperty('--lec-on-accent',oa);` +
-    `if(cdk){var dg=sr(66,94,2,4,85,sf,4.5)||rgb(4,85,94),wn=sr(62,92,2,40,82,sf,4.5)||rgb(40,82,92),dn=sr(60,92,2,145,58,sf,4.5)||rgb(145,58,92);` +
+    `if(cdk){var dg=sr2(66,94,2,4,85,bg,sf,4.5,4.5)||rgb(4,85,94),wn=sr2(62,92,2,40,82,bg,sf,4.5,4.5)||rgb(40,82,92),dn=sr2(60,92,2,145,58,bg,sf,4.5,4.5)||rgb(145,58,92);` +
     `d.style.setProperty('--lec-danger',hx(dg));d.style.setProperty('--lec-warning',hx(wn));d.style.setProperty('--lec-done',hx(dn));d.style.setProperty('--lec-done-text',hx(dn));` +
     `d.style.setProperty('--lec-chip',hx(tx));d.style.setProperty('--lec-chip-text',hx(bg));d.style.setProperty('--lec-chip-edge',hx(tx));d.style.setProperty('--lec-canvas',hx(bg))}` +
     `else{var ed=d.style.getPropertyValue('--lec-danger').trim();if(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(ed)){var edr=ph(ed);if(cr2(ph(oa),edr)<4.5||cr2(edr,bg)<4.5||cr2(edr,sf)<4.5)d.style.removeProperty('--lec-danger')}}` +

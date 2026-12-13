@@ -93,12 +93,21 @@ export function indexCurriculum(data: CurriculumData | null): CurrIndex {
 // ---- readiness and chains ----------------------------------------------------------------------------------------
 
 /**
- * Ready (可开始): the lecture is unread, its group has relation data, and every prerequisite is read. A lecture with no
- * prerequisite at all is ready from the start (the panel says "没有先修，可以直接开始").
+ * Whether a lecture belongs to the prerequisite graph: its group has relation data AND the lecture itself is either
+ * mapped to a graph node (`node !== undefined`) or incident to at least one edge.
+ */
+export function isInGraph(id: string, index: CurrIndex): boolean {
+  const info = index.lec.get(id)
+  if (!info || !index.graphGroups.has(info.groupId)) return false
+  return info.node !== undefined || index.rel.pre.has(id) || index.rel.post.has(id)
+}
+
+/**
+ * Ready (可开始): the lecture is in the prerequisite graph, is unread, and every prerequisite is read. A graph-mapped
+ * lecture with no prerequisite at all is ready from the start (the panel says "没有先修，可以直接开始").
  */
 export function isReady(id: string, index: CurrIndex, status: (id: string) => LecStatus): boolean {
-  const info = index.lec.get(id)
-  if (!info || !index.graphGroups.has(info.groupId) || status(id) !== 'unread') return false
+  if (!isInGraph(id, index) || status(id) !== 'unread') return false
   return (index.rel.pre.get(id) ?? []).every((p) => status(p) === 'read')
 }
 

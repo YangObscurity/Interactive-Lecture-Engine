@@ -313,18 +313,17 @@ interface ThemeComboSpec {
   mode: Mode
   tint?: string
   customTint?: { hue: number; lightness: number }
-  builtIn: boolean
 }
 
 const WCAG_THEME_COMBOS: readonly ThemeComboSpec[] = [
-  { id: 'reader-light', theme: 'reader', mode: 'light', builtIn: true },
-  { id: 'reader-sepia', theme: 'reader', mode: 'light', tint: 'sepia', builtIn: true },
-  { id: 'reader-green', theme: 'reader', mode: 'light', tint: 'green', builtIn: true },
-  { id: 'reader-dark', theme: 'reader', mode: 'dark', builtIn: true },
-  { id: 'reader-custom-light-160-92', theme: 'reader', mode: 'light', customTint: { hue: 160, lightness: 92 }, builtIn: false },
-  { id: 'reader-custom-dark-220-18', theme: 'reader', mode: 'light', customTint: { hue: 220, lightness: 18 }, builtIn: false },
-  { id: 'datasheet-light', theme: 'datasheet', mode: 'light', builtIn: true },
-  { id: 'datasheet-dark', theme: 'datasheet', mode: 'dark', builtIn: true },
+  { id: 'reader-light', theme: 'reader', mode: 'light' },
+  { id: 'reader-sepia', theme: 'reader', mode: 'light', tint: 'sepia' },
+  { id: 'reader-green', theme: 'reader', mode: 'light', tint: 'green' },
+  { id: 'reader-dark', theme: 'reader', mode: 'dark' },
+  { id: 'reader-custom-light-160-92', theme: 'reader', mode: 'light', customTint: { hue: 160, lightness: 92 } },
+  { id: 'reader-custom-dark-220-18', theme: 'reader', mode: 'light', customTint: { hue: 220, lightness: 18 } },
+  { id: 'datasheet-light', theme: 'datasheet', mode: 'light' },
+  { id: 'datasheet-dark', theme: 'datasheet', mode: 'dark' },
 ]
 
 interface ContrastAuditRow {
@@ -389,21 +388,16 @@ test.describe('HomeReadyNodes: WCAG contrast audit across 8 theme/tint combos', 
           selector: '[data-home-ready-nodes] .hrn-card-title',
           minRatio: 4.5,
         },
+        { label: '.hrn-card-code', selector: '[data-home-ready-nodes] .hrn-card-code', minRatio: 4.5 },
+        { label: '.hrn-card-pre', selector: '[data-home-ready-nodes] .hrn-card-pre', minRatio: 4.5 },
+        { label: '.hrn-card-post', selector: '[data-home-ready-nodes] .hrn-card-post', minRatio: 4.5 },
+        { label: '.hrn-stars', selector: '[data-home-ready-nodes] .hrn-stars', minRatio: 3.0 },
+        {
+          label: '.hrn-filter-stars',
+          selector: '[data-home-ready-nodes] .hrn-filter-btn:not(:disabled) .hrn-filter-stars',
+          minRatio: 3.0,
+        },
       ]
-
-      if (combo.builtIn) {
-        targets.push(
-          { label: '.hrn-card-code', selector: '[data-home-ready-nodes] .hrn-card-code', minRatio: 4.5 },
-          { label: '.hrn-card-pre', selector: '[data-home-ready-nodes] .hrn-card-pre', minRatio: 4.5 },
-          { label: '.hrn-card-post', selector: '[data-home-ready-nodes] .hrn-card-post', minRatio: 4.5 },
-          { label: '.hrn-stars', selector: '[data-home-ready-nodes] .hrn-stars', minRatio: 3.0 },
-          {
-            label: '.hrn-filter-stars',
-            selector: '[data-home-ready-nodes] .hrn-filter-btn:not(:disabled) .hrn-filter-stars',
-            minRatio: 3.0,
-          },
-        )
-      }
 
       const results = await page.evaluate((auditTargets): ContrastAuditRow[] => {
         interface Rgba {
