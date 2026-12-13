@@ -102,7 +102,7 @@ export const en: Messages = {
   'home.ready.bandCount': '{n} ready',
   'home.ready.noPre': 'No prerequisites',
   'home.ready.preDone': '{n} prerequisite(s) met',
-  'home.ready.unlocks': 'Unlocks {n}',
+  'home.ready.unlocks': 'Leads to {n}',
   'home.ready.minutes': '{n} min',
   'home.ready.emptyAllDone': 'All graph-connected lectures are already completed or in progress.',
   'home.ready.emptyNone': 'No unread lectures have all prerequisites completed yet. Finish an in-progress or prerequisite lecture first.',

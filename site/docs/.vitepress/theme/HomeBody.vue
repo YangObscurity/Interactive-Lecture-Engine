@@ -353,7 +353,7 @@ watch(access.version, (v) => {
     <HomeReadyNodes
       :curriculum="curData"
       :status-of="progress.statusOf"
-      :progress-ready="progress.ready.value"
+      :progress-ready="progress.ready.value && curriculum.loaded.value"
     />
   </div>
 </template>

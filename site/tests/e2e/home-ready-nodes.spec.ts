@@ -74,6 +74,8 @@ test.describe('HomeReadyNodes: render, placement, filtering, navigation & exclus
     await expect(page.locator('[data-ready-lecture="log-l02"]')).toHaveAttribute('href', '/en/log/L02')
     await expect(page.locator('[data-ready-lecture="log-l02"] .hrn-card-title')).not.toHaveAttribute('lang', 'zh-CN')
     await expect(page.locator('[data-ready-lecture="pln-l01"] .hrn-card-title')).toHaveAttribute('lang', 'zh-CN')
+    await expect(page.locator('[data-ready-lecture="log-l02"]')).not.toHaveAttribute('aria-label')
+    await expect(page.locator('[data-ready-lecture="pln-l01"]')).not.toHaveAttribute('aria-label')
 
     expect(pageErrors.map(String)).toEqual([])
     expect(unexpectedConsole(consoleErrors)).toEqual([])
@@ -213,8 +215,28 @@ test.describe('HomeReadyNodes: render, placement, filtering, navigation & exclus
     pageErrors,
     consoleErrors,
   }) => {
-    const tempGroupIds = new Set(GROUPS.filter((g) => (g as { temp?: boolean }).temp === true).map((g) => g.id))
-    const regularGroupIds = new Set(GROUPS.filter((g) => (g as { temp?: boolean }).temp !== true).map((g) => g.id))
+    let patchedChunks = 0
+    await page.route('**/assets/**/*.js', async (route) => {
+      try {
+        const res = await route.fetch()
+        const body = await res.text()
+        if (body.includes('"id":"PLN","dir":"pln"') || body.includes('\\"id\\":\\"PLN\\",\\"dir\\":\\"pln\\"')) {
+          patchedChunks++
+          const updated = body
+            .replace(/"id":"PLN","dir":"pln"/g, '"id":"PLN","dir":"pln","temp":true')
+            .replace(/\\"id\\":\\"PLN\\",\\"dir\\":\\"pln\\"/g, '\\"id\\":\\"PLN\\",\\"dir\\":\\"pln\\",\\"temp\\":true')
+          await route.fulfill({ response: res, body: updated })
+          return
+        }
+        await route.fulfill({ response: res, body })
+      } catch {
+        await route.abort().catch(() => undefined)
+      }
+    })
+
+    const tempGroupIds = new Set(['PLN', ...GROUPS.filter((g) => (g as { temp?: boolean }).temp === true).map((g) => g.id)])
+    const regularGroupIds = new Set(GROUPS.filter((g) => !tempGroupIds.has(g.id)).map((g) => g.id))
+    expect(tempGroupIds.size).toBeGreaterThan(0)
 
     for (const url of ['/', '/en/']) {
       await gotoAndSettle(page, url)
@@ -222,13 +244,19 @@ test.describe('HomeReadyNodes: render, placement, filtering, navigation & exclus
       const renderedGroups = await page
         .locator('[data-home-ready-nodes] [data-ready-group]')
         .evaluateAll((els) => els.map((e) => e.getAttribute('data-ready-group') ?? ''))
-      expect(renderedGroups.length).toBe(5)
+      expect(renderedGroups.length).toBe(4)
+      expect(renderedGroups).not.toContain('PLN')
+      await expect(page.locator('[data-ready-lecture="pln-l01"]')).toHaveCount(0)
+      for (const expectedControl of ['WRT', 'LOG', 'PRB', 'VIS']) {
+        expect(renderedGroups).toContain(expectedControl)
+      }
       for (const gid of renderedGroups) {
         expect(tempGroupIds.has(gid), `${gid} must not be a temp group`).toBe(false)
         expect(regularGroupIds.has(gid), `${gid} must be a non-temp curriculum group`).toBe(true)
       }
     }
 
+    expect(patchedChunks).toBeGreaterThan(0)
     expect(pageErrors.map(String)).toEqual([])
     expect(unexpectedConsole(consoleErrors)).toEqual([])
   })

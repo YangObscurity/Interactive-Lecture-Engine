@@ -108,7 +108,7 @@ export const zhCN = {
   'home.ready.bandCount': '{n} 讲',
   'home.ready.noPre': '无先修，可直接开始',
   'home.ready.preDone': '先修 {n} 讲已读',
-  'home.ready.unlocks': '解锁 {n} 讲',
+  'home.ready.unlocks': '后续 {n} 讲',
   'home.ready.minutes': '{n} 分钟',
   'home.ready.emptyAllDone': '所有已接入图谱的讲次均已读完或正在学习。',
   'home.ready.emptyNone': '暂无满足先修条件的未读讲次，请先完成当前在读或前置课程。',

@@ -551,7 +551,7 @@ describe('HomeBody.vue placement & static compliance gates', () => {
     expect(wrapperSsr.find('.home-body').attributes('data-home-settled')).toBeUndefined()
     wrapperSsr.unmount()
 
-    // When curriculum.loaded is false -> data-home-settled stays unset until curriculum finishes loading (F14)
+    // When curriculum.loaded is false -> data-home-settled stays unset AND HomeReadyNodes stays hidden until curriculum finishes loading
     mockProgressReady.value = true
     mockCurriculumLoaded.value = false
     const wrapperLoading = mount(HomeBody, {
@@ -560,9 +560,11 @@ describe('HomeBody.vue placement & static compliance gates', () => {
     await nextTick()
     await nextTick()
     expect(wrapperLoading.find('.home-body').attributes('data-home-settled')).toBeUndefined()
+    expect(wrapperLoading.find('[data-home-ready-nodes]').exists()).toBe(false)
     mockCurriculumLoaded.value = true
     await nextTick()
     expect(wrapperLoading.find('.home-body').attributes('data-home-settled')).toBe('1')
+    expect(wrapperLoading.find('[data-home-ready-nodes]').exists()).toBe(true)
     wrapperLoading.unmount()
   })
 
