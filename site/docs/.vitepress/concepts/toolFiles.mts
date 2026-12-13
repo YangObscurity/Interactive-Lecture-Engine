@@ -162,11 +162,20 @@ export interface ToolFilesInput {
   graph?: ConceptGraph
 }
 
+function graphForToolFiles(input: ToolFilesInput, lectures: readonly LectureToolSource[]): ConceptGraph {
+  if (input.graph) return input.graph
+  const lecturesWithRaw: LectureFileEntry[] = lectures.map((lec) => ({
+    ...lec,
+    raw: resolveLectureRaw(lec),
+  }))
+  return buildGraphFromRecords(input.records, lecturesWithRaw)
+}
+
 /** Every tool file of the build, keyed by path relative to the output directory. */
 export function buildToolFiles(input: ToolFilesInput): Map<string, string> {
   const generatedAt = input.generatedAt ?? new Date().toISOString()
   const lectures = rootLocaleLectures(input.lectures as readonly LectureFileEntry[], input.localeKeys, input.accessPlan)
-  const graph = input.graph ?? buildGraphFromRecords(input.records, lectures)
+  const graph = graphForToolFiles(input, lectures)
   const tiers = toolTiersOf(input.accessPlan)
   const out = new Map<string, string>()
   for (const t of tiers) {
@@ -219,7 +228,7 @@ function writeLecturesFileStreaming(
 export function writeToolFiles(outDir: string, input: ToolFilesInput): Map<string, number> {
   const generatedAt = input.generatedAt ?? new Date().toISOString()
   const lectures = rootLocaleLectures(input.lectures as readonly LectureFileEntry[], input.localeKeys, input.accessPlan)
-  const graph = input.graph ?? buildGraphFromRecords(input.records, lectures)
+  const graph = graphForToolFiles(input, lectures)
   const tiers = toolTiersOf(input.accessPlan)
   const sizes = new Map<string, number>()
 

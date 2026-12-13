@@ -128,7 +128,7 @@ export function createSidecarLoader(opts: SidecarLoaderOptions = {}): SidecarLoa
     reclamationManager.register(adapter)
   }
 
-  async function fetchOnce(lecture: string, cacheKey: string): Promise<SidecarData | null> {
+  async function fetchOnce(lecture: string, cacheKey: string, retried = false): Promise<SidecarData | null> {
     const u = url(lecture)
     const f = opts.fetch ?? (typeof fetch === 'function' ? fetch : null)
     if (!f) {
@@ -149,6 +149,9 @@ export function createSidecarLoader(opts: SidecarLoaderOptions = {}): SidecarLoa
         return null
       }
       syncAccessEpoch()
+      if (lastAccessVersionSeen !== startVer && !retried) {
+        return fetchOnce(lecture, cacheKeyOf(lecture), true)
+      }
       if (clearGeneration !== startGen || lastAccessVersionSeen !== startVer) {
         return null
       }

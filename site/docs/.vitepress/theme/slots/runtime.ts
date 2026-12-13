@@ -33,7 +33,7 @@ export interface SlotRuntimeInit {
   /** Optional non-default theme stylesheet URLs loaded on live theme switch. */
   themeFontUrls?: Record<string, readonly string[]>
   /** Optional test seam for font stylesheet loading. */
-  loadFontStylesheet?: (theme: string, url: string) => Promise<void>
+  loadFontStylesheet?: (theme: string, url: string) => Promise<void | boolean>
 }
 
 export interface ResolvedSlot {
@@ -69,9 +69,10 @@ function mark(name: string): void {
 export function createSlotRuntime(init: SlotRuntimeInit): SlotRuntime {
   const active = ref<string | null>(null)
   const loaded = shallowReactive(new Map<string, Component>())
+  const lastDeferred = new Map<SlotName, ResolvedSlot>()
   const requested = new Set<string>()
   const pendingLoads = new Set<Promise<void>>()
-  const pendingFontLinks = new Map<string, Promise<void>>()
+  const pendingFontLinks = new Map<string, Promise<boolean>>()
   const requestedFontThemes = new Set<string>()
   let users = 0
   let observer: MutationObserver | null = null
@@ -79,11 +80,15 @@ export function createSlotRuntime(init: SlotRuntimeInit): SlotRuntime {
   const readTheme = (): string | null =>
     typeof document !== 'undefined' ? document.documentElement.getAttribute('data-lec-theme') : null
 
-  function defaultLoadFontStylesheet(theme: string, url: string): Promise<void> {
-    if (typeof document === 'undefined' || !document.head) return Promise.resolve()
+  function defaultLoadFontStylesheet(theme: string, url: string): Promise<boolean> {
+    if (typeof document === 'undefined' || !document.head) return Promise.resolve(true)
     const links = Array.from(document.querySelectorAll<HTMLLinkElement>('link[data-lec-theme-font]'))
-    const existing = links.find((l) => l.getAttribute('data-lec-theme-font') === theme && l.getAttribute('href') === url)
-    if (existing?.dataset.loaded === '1' || Boolean(existing?.sheet)) return Promise.resolve()
+    let existing = links.find((l) => l.getAttribute('data-lec-theme-font') === theme && l.getAttribute('href') === url)
+    if (existing?.dataset.loaded === 'error') {
+      existing.remove()
+      existing = undefined
+    }
+    if (existing?.dataset.loaded === '1' || Boolean(existing?.sheet)) return Promise.resolve(true)
 
     const fontKey = `${theme}::${url}`
     const inflight = pendingFontLinks.get(fontKey)
@@ -102,28 +107,29 @@ export function createSlotRuntime(init: SlotRuntimeInit): SlotRuntime {
     if (isSimulatedDom) {
       link.dataset.loaded = '1'
       if (!existing) document.head.appendChild(link)
-      return Promise.resolve()
+      return Promise.resolve(true)
     }
 
-    const p = new Promise<void>((resolve) => {
+    const p = new Promise<boolean>((resolve) => {
       let settled = false
       let timer: ReturnType<typeof setTimeout> | null = null
-      const done = () => {
+      const done = (ok: boolean) => {
         if (settled) return
         settled = true
         if (timer !== null) clearTimeout(timer)
         link.removeEventListener('load', onLoad)
         link.removeEventListener('error', onError)
         pendingFontLinks.delete(fontKey)
-        resolve()
+        resolve(ok)
       }
       const onLoad = () => {
         link.dataset.loaded = '1'
-        done()
+        done(true)
       }
       const onError = () => {
         link.dataset.loaded = 'error'
-        done()
+        link.remove()
+        done(false)
       }
       link.addEventListener('load', onLoad, { once: true })
       link.addEventListener('error', onError, { once: true })
@@ -132,7 +138,7 @@ export function createSlotRuntime(init: SlotRuntimeInit): SlotRuntime {
         onLoad()
         return
       }
-      timer = setTimeout(done, 4000)
+      timer = setTimeout(() => done(true), 4000)
     })
     pendingFontLinks.set(fontKey, p)
     return p
@@ -152,12 +158,16 @@ export function createSlotRuntime(init: SlotRuntimeInit): SlotRuntime {
       (typeof navigator !== 'undefined' && /happy-dom|jsdom/i.test(navigator.userAgent))
 
     const task = (async () => {
-      await Promise.all(urls.map((url) => loader(theme, url)))
+      const results = await Promise.all(urls.map((url) => loader(theme, url)))
+      if (results.some((r) => r === false)) {
+        requestedFontThemes.delete(theme)
+      }
       if ((!isSimulatedDom || init.loadFontStylesheet !== undefined) && document.fonts?.ready) {
         await document.fonts.ready.catch(() => {})
       }
     })()
       .catch((error: unknown) => {
+        requestedFontThemes.delete(theme)
         console.warn(`[lecture-slots] could not load theme fonts for ${theme}:`, error)
       })
       .finally(() => {
@@ -273,11 +283,15 @@ export function createSlotRuntime(init: SlotRuntimeInit): SlotRuntime {
     if (!stat) {
       if (typeof document === 'undefined') return null
       const target = resolveDeferredTarget(slot)
-      if (!target) return null
+      if (!target) return lastDeferred.get(slot) ?? null
       const ready = loaded.get(target.key)
-      if (ready) return { impl: target.entry.impl, component: ready }
+      if (ready) {
+        const resolved: ResolvedSlot = { impl: target.entry.impl, component: ready }
+        lastDeferred.set(slot, resolved)
+        return resolved
+      }
       ensureLoaded(target.key, target.entry)
-      return null
+      return lastDeferred.get(slot) ?? null
     }
     if (theme === null || theme === init.defaultTheme) return { impl: stat.impl, component: stat.component }
     const entry = init.table[theme]?.[slot]

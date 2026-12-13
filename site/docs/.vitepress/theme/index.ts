@@ -68,7 +68,13 @@ const ConceptRelatedFooter = defineAsyncComponent(() => {
     throw e
   })
 })
-const LectureProgressCard = defineAsyncComponent(() => import('./components/ai/LectureProgressCard.vue'))
+const LectureProgressCard = defineAsyncComponent(() => {
+  if (typeof window !== 'undefined' && !initialHydrationPassed) beginBodyHydration()
+  return import('./components/ai/LectureProgressCard.vue').catch((e) => {
+    endBodyHydration()
+    throw e
+  })
+})
 import ReadingModeToggle from './components/ReadingModeToggle.vue'
 import ReaderSettingsPanel from './components/ReaderSettingsPanel.vue'
 import LectureExportButton from './components/LectureExportButton.vue'

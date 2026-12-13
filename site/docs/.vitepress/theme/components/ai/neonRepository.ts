@@ -171,6 +171,7 @@ export function generateUuid(): string {
  * SSR 安全的本地缓存适配器 (基于 localStorage，带内存降级兜底)
  */
 class LocalStorageAdapter {
+  private static readonly MAX_FALLBACK_ENTRIES = 64
   private prefix: string
   private memoryFallback: Map<string, string> = new Map()
 
@@ -186,6 +187,9 @@ class LocalStorageAdapter {
     const rawKey = this.prefix + key
     const memItem = this.memoryFallback.get(rawKey)
     if (memItem !== undefined) {
+      // Touch insertion order for LRU eviction parity when localStorage is unwritable
+      this.memoryFallback.delete(rawKey)
+      this.memoryFallback.set(rawKey, memItem)
       try {
         return JSON.parse(memItem) as T
       } catch {
@@ -220,6 +224,15 @@ class LocalStorageAdapter {
         return
       } catch {
         // 本地存储异常通过 memoryFallback 兜底静默处理
+      }
+    }
+    if (this.memoryFallback.has(rawKey)) {
+      this.memoryFallback.delete(rawKey)
+    } else {
+      while (this.memoryFallback.size >= LocalStorageAdapter.MAX_FALLBACK_ENTRIES) {
+        const oldest = this.memoryFallback.keys().next().value as string | undefined
+        if (oldest === undefined) break
+        this.memoryFallback.delete(oldest)
       }
     }
     this.memoryFallback.set(rawKey, jsonStr)
@@ -271,6 +284,18 @@ class LocalStorageAdapter {
     const count = this.memoryFallback.size
     this.memoryFallback.clear()
     return count
+  }
+
+  trimMemoryFallback(maxKeep = 16): number {
+    const target = Math.max(0, Math.floor(maxKeep))
+    let removed = 0
+    while (this.memoryFallback.size > target) {
+      const oldest = this.memoryFallback.keys().next().value as string | undefined
+      if (oldest === undefined) break
+      this.memoryFallback.delete(oldest)
+      removed += 1
+    }
+    return removed
   }
 }
 
@@ -439,6 +464,11 @@ export class NeonRepository {
   /** 清空内存兜底缓存 */
   public clearMemoryFallback(): number {
     return this.storage.clearMemoryFallback()
+  }
+
+  /** 按空闲配额裁剪内存兜底缓存，防止持久化异常下无界增长 */
+  public trimMemoryFallback(maxKeep = 16): number {
+    return this.storage.trimMemoryFallback(maxKeep)
   }
 
   // ----------------------------------------------------------------------------

@@ -5,7 +5,7 @@
  * Zero raw colour literals: uses `--lec-*` / `--vp-*` tokens and `color-mix(in srgb, ...)` only.
  */
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { useData, useRoute } from 'vitepress'
+import { useData, useRoute, withBase } from 'vitepress'
 import { LECTURE_EXPORT } from '../../export.config.mts'
 import { useT } from '../../i18n/useT.ts'
 import { CHARTS_SETTLED_EVENT } from '../core/lifecycle'
@@ -23,6 +23,7 @@ const emit = defineEmits<{
   (e: 'close', restoreFocus?: boolean): void
   (e: 'update:exporting', value: boolean): void
   (e: 'update:progressText', value: string): void
+  (e: 'update:toastVisible', value: boolean): void
 }>()
 
 const route = useRoute()
@@ -39,6 +40,9 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null
 let exportBusyTimer: ReturnType<typeof setTimeout> | null = null
 let activePrintCleanup: (() => void) | null = null
 let activePrintTimer: ReturnType<typeof setTimeout> | null = null
+let exportRunSeq = 0
+let exportAbort: AbortController | null = null
+let isUnmounted = false
 
 function setExportingState(busy: boolean, progress = ''): void {
   isExporting.value = busy
@@ -50,15 +54,18 @@ function setExportingState(busy: boolean, progress = ''): void {
 function showToast(msg: string, type: 'error' | 'warn' | 'info' | 'success' = 'info'): void {
   toastMessage.value = msg
   toastType.value = type
+  emit('update:toastVisible', Boolean(msg))
   if (toastTimer) clearTimeout(toastTimer)
   toastTimer = setTimeout(() => {
     toastMessage.value = ''
+    emit('update:toastVisible', false)
     toastTimer = null
   }, 4500)
 }
 
 function dismissToast(): void {
   toastMessage.value = ''
+  emit('update:toastVisible', false)
   if (toastTimer) {
     clearTimeout(toastTimer)
     toastTimer = null
@@ -112,7 +119,7 @@ function parseRouteInfo(): { groupKey: string; lecture: string } | null {
 function assetUrl(info: { groupKey: string; lecture: string }, type: ExportType): string {
   const suffix = LECTURE_EXPORT.types[type].suffix
   const prefix = tierAssetPrefix(frontmatter.value?.accessTier, currentAccessConfig()?.tiers, import.meta.env.DEV)
-  return `${prefix}${LECTURE_EXPORT.exportsPublicPath}/${info.groupKey}/${info.lecture}/${info.lecture}${suffix}`
+  return withBase(`${prefix}${LECTURE_EXPORT.exportsPublicPath}/${info.groupKey}/${info.lecture}/${info.lecture}${suffix}`)
 }
 
 function buildFileName(info: { lecture: string }, type: ExportType): string {
@@ -130,11 +137,22 @@ function triggerDownload(url: string, fileName: string): void {
   document.body.removeChild(link)
 }
 
+function cancelInflightExport(): void {
+  exportRunSeq += 1
+  exportAbort?.abort()
+  exportAbort = null
+  if (exportBusyTimer) {
+    clearTimeout(exportBusyTimer)
+    exportBusyTimer = null
+  }
+  activePrintCleanup?.()
+  setExportingState(false, '')
+}
+
 async function handleExport(type: ExportType): Promise<void> {
   if (isExporting.value) return
   closeMenu(false)
   dismissToast()
-  setExportingState(true, '')
 
   const info = parseRouteInfo()
   if (!info) {
@@ -142,23 +160,34 @@ async function handleExport(type: ExportType): Promise<void> {
     return
   }
 
+  const seq = ++exportRunSeq
+  const startPath = route.path
+  const controller = new AbortController()
+  exportAbort?.abort()
+  exportAbort = controller
+  const isCancelled = () => isUnmounted || seq !== exportRunSeq || route.path !== startPath
+
+  setExportingState(true, '')
+
   const url = assetUrl(info, type)
   const fileName = buildFileName(info, type)
 
   // 1. Try pre-generated static asset
   try {
-    const headRes = await fetch(url, { method: 'HEAD' }).catch(() => null)
+    const headRes = await fetch(url, { method: 'HEAD', signal: controller.signal }).catch(() => null)
+    if (isCancelled()) return
     if (headRes && headRes.ok && !headRes.headers.get('content-type')?.includes('text/html')) {
       showToast(t('export.toast.downloading', { file: fileName }), 'success')
       triggerDownload(url, fileName)
       if (exportBusyTimer) clearTimeout(exportBusyTimer)
       exportBusyTimer = setTimeout(() => {
         exportBusyTimer = null
-        setExportingState(false, '')
+        if (!isCancelled()) setExportingState(false, '')
       }, 800)
       return
     }
   } catch {
+    if (isCancelled()) return
     // fallback to server/client export
   }
 
@@ -173,41 +202,48 @@ async function handleExport(type: ExportType): Promise<void> {
 
   try {
     const genRes = await fetch(
-      `${LECTURE_EXPORT.apiPath}?group=${encodeURIComponent(info.groupKey)}&lecture=${encodeURIComponent(info.lecture)}&type=${type}`,
-      { method: 'POST' }
+      withBase(`${LECTURE_EXPORT.apiPath}?group=${encodeURIComponent(info.groupKey)}&lecture=${encodeURIComponent(info.lecture)}&type=${type}`),
+      { method: 'POST', signal: controller.signal }
     ).catch(() => null)
+    if (isCancelled()) return
 
     if (genRes && genRes.ok) {
       const data = (await genRes.json().catch(() => null)) as { ok?: boolean } | null
+      if (isCancelled()) return
       if (data && data.ok) {
         showToast(t('export.toast.generated', { file: fileName }), 'success')
         triggerDownload(url, fileName)
         if (exportBusyTimer) clearTimeout(exportBusyTimer)
         exportBusyTimer = setTimeout(() => {
           exportBusyTimer = null
-          setExportingState(false, '')
+          if (!isCancelled()) setExportingState(false, '')
         }, 800)
         return
       }
     }
   } catch {
+    if (isCancelled()) return
     // fallback to client export
   }
 
+  if (isCancelled()) return
   // 3. Client-side fallback
   if (type === 'continuous') {
     setExportingState(true, t('export.fallback.continuous'))
     await exportContinuousPdfFallback()
   } else if (type === 'png') {
     setExportingState(true, t('export.fallback.png'))
-    await exportLongImagePngFallback(fileName)
+    await exportLongImagePngFallback(fileName, isCancelled)
   } else if (type === 'a4') {
     setExportingState(true, t('export.fallback.a4'))
     await exportA4PdfFallback()
   }
 }
 
-async function waitForChartsSettled(waitDarkMermaid: boolean, timeoutMs = 3000): Promise<void> {
+async function waitForChartsSettled(
+  waitDarkMermaid: boolean,
+  timeoutMs: number = LECTURE_EXPORT.chartWaitTimeoutMs
+): Promise<void> {
   const win = window as unknown as { __CHARTS_DONE__?: boolean }
   if (!waitDarkMermaid && win.__CHARTS_DONE__ !== false) return
   await new Promise<void>((resolve) => {
@@ -419,9 +455,10 @@ async function exportA4PdfFallback(): Promise<void> {
   })
 }
 
-async function exportLongImagePngFallback(fileName: string): Promise<void> {
+async function exportLongImagePngFallback(fileName: string, isCancelled: () => boolean): Promise<void> {
   try {
     const { toPng } = await import('html-to-image')
+    if (isCancelled()) return
     const docEl = (document.querySelector('.VPDoc') || document.querySelector('.vp-doc')) as HTMLElement | null
     if (!docEl) throw new Error(t('export.png.noBody'))
 
@@ -460,18 +497,21 @@ async function exportLongImagePngFallback(fileName: string): Promise<void> {
       },
     })
 
+    if (isCancelled()) return
     triggerDownload(dataUrl, fileName)
     showToast(t('export.png.done'), 'success')
   } catch (err: unknown) {
+    if (isCancelled()) return
     const msg = err instanceof Error ? err.message : ''
     showToast(t('export.png.failed', { message: msg || t('export.png.canvasLimit') }), 'error')
   } finally {
-    setExportingState(false, '')
+    if (!isCancelled()) setExportingState(false, '')
   }
 }
 
 watch(() => route.path, () => {
   closeMenu(false)
+  cancelInflightExport()
   dismissToast()
 })
 
@@ -491,19 +531,16 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  isUnmounted = true
   if (typeof window !== 'undefined') {
     window.removeEventListener('pointerdown', handlePointerDownOutside)
     window.removeEventListener('keydown', handleKeydown)
-  }
-  if (exportBusyTimer) {
-    clearTimeout(exportBusyTimer)
-    exportBusyTimer = null
   }
   if (activePrintTimer) {
     clearTimeout(activePrintTimer)
     activePrintTimer = null
   }
-  activePrintCleanup?.()
+  cancelInflightExport()
   dismissToast()
 })
 </script>

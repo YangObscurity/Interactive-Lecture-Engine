@@ -139,7 +139,12 @@ const canvasReclaimAdapter: ReclaimableAdapter = {
       cancelCanvasGraceTimer()
       return
     }
-    if (fromPath !== null && isHomeRoute(fromPath) && canvasPool.size > 0 && canvasGraceTimer === null) {
+    if (
+      fromPath !== null &&
+      isHomeRoute(fromPath) &&
+      (canvasPool.size > 0 || inflightCanvas.size > 0) &&
+      canvasGraceTimer === null
+    ) {
       canvasGraceTimer = setTimeout(() => {
         canvasGraceTimer = null
         clearCanvasCache('route')

@@ -334,13 +334,11 @@ export class LectureSearchEngine {
         const st = this.states.get(entry.locale)
         if (!st) return
         st.sectionsByShard.delete(entry.shardKey)
-        if (reason !== 'access') {
-          st.loadedShardKeys.delete(entry.shardKey)
-          st.finishedBytes.delete(entry.shardKey)
-          const item = st.allShardsByKey.get(entry.shardKey)
-          if (item && !this.isStaleShard(st, item)) {
-            st.evictedShardsByKey.set(entry.shardKey, { item, reason })
-          }
+        st.loadedShardKeys.delete(entry.shardKey)
+        st.finishedBytes.delete(entry.shardKey)
+        const item = st.allShardsByKey.get(entry.shardKey)
+        if (item && !this.isStaleShard(st, item)) {
+          st.evictedShardsByKey.set(entry.shardKey, { item, reason })
         }
       },
     })

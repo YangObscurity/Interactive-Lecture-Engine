@@ -16,6 +16,7 @@ import { setReaderLang } from '../core/readerLang'
 import { getRaw, setRaw } from '../core/storage'
 import { PROSE_SIZES, type ProseSize } from '../tokens/contract'
 import {
+  MAX_THEME_IMPORT_BYTES,
   applyCustomTintToRoot,
   applyThemeLayerToRoot,
   clearCustomTintProps,
@@ -363,13 +364,18 @@ function onReducedMotionChange(): void {
   previewDraft()
 }
 
+let byokTestSeq = 0
+
 function onByokInputChange(): void {
+  byokTestSeq += 1
+  byokTesting.value = false
   byokVerifyStatus.value = 'unverified'
   byokVerifyError.value = ''
 }
 
 async function handleTestByok(): Promise<void> {
   if (byokTesting.value) return
+  const seq = ++byokTestSeq
   byokTesting.value = true
   try {
     const res = await verifyByokConnection({
@@ -379,14 +385,19 @@ async function handleTestByok(): Promise<void> {
       model: draftByokModel.value,
       remember: draftByokRemember.value,
     })
+    if (seq !== byokTestSeq) return
     byokVerifyStatus.value = res.status
     byokVerifyError.value = res.message || ''
   } finally {
-    byokTesting.value = false
+    if (seq === byokTestSeq) {
+      byokTesting.value = false
+    }
   }
 }
 
 function handleClearByok(): void {
+  byokTestSeq += 1
+  byokTesting.value = false
   const cleared = clearByokConfig()
   draftByokEnabled.value = cleared.enabled
   draftByokUrl.value = cleared.baseUrl
@@ -402,6 +413,13 @@ async function onThemeFilePicked(e: Event): Promise<void> {
   const file = input.files?.[0]
   if (!file) return
   try {
+    if (file.size > MAX_THEME_IMPORT_BYTES) {
+      themeImportError.value = true
+      themeImportMsg.value = t('settings.themeJsonError', {
+        message: 'Theme file exceeds 256 KB size limit',
+      })
+      return
+    }
     const raw = await file.text()
     const res = validateThemeImportJson(raw, activeThemeId.value === 'datasheet' ? 'datasheet' : 'reader')
     if (!res.ok) {

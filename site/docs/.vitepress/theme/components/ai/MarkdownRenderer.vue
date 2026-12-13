@@ -118,19 +118,24 @@ function clearCloseGraceTimer(): void {
   }
 }
 
+function scheduleCloseGraceClear(): void {
+  if (typeof window === 'undefined' || aiState.isOpen || highlightPool.size === 0 || closeGraceTimer !== null) return
+  closeGraceTimer = setTimeout(() => {
+    closeGraceTimer = null
+    if (!aiState.isOpen) {
+      highlightPool.clear('trim')
+    }
+  }, AI_HIGHLIGHT_CLOSE_GRACE_MS)
+}
+
 watch(
   () => aiState.isOpen,
   (open) => {
     if (typeof window === 'undefined') return
     if (open) {
       clearCloseGraceTimer()
-    } else if (highlightPool.size > 0 && closeGraceTimer === null) {
-      closeGraceTimer = setTimeout(() => {
-        closeGraceTimer = null
-        if (!aiState.isOpen) {
-          highlightPool.clear('trim')
-        }
-      }, AI_HIGHLIGHT_CLOSE_GRACE_MS)
+    } else {
+      scheduleCloseGraceClear()
     }
   },
 )
@@ -224,6 +229,7 @@ function renderCodeHighlight(code: string, rawLang: string): string {
   }
 
   highlightPool.set(cacheKey, htmlResult)
+  scheduleCloseGraceClear()
   return htmlResult
 }
 

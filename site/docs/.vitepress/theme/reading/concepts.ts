@@ -112,7 +112,12 @@ const hoverReclaimAdapter: ReclaimableAdapter = {
       cancelHoverGraceTimer()
       return
     }
-    if (fromPath !== null && isLectureOrConceptRoute(fromPath) && hoverPool.size > 0 && hoverGraceTimer === null) {
+    if (
+      fromPath !== null &&
+      isLectureOrConceptRoute(fromPath) &&
+      (hoverPool.size > 0 || hoverPromise !== null) &&
+      hoverGraceTimer === null
+    ) {
       hoverGraceTimer = setTimeout(() => {
         hoverGraceTimer = null
         clearHoverCache('route')

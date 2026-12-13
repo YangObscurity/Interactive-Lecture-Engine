@@ -117,6 +117,7 @@
   .lec-search-backdrop,
   .lec-tcard,
   .rs-backdrop,
+  .chart-modal,
   [data-lec-settings-panel] {
     display: none !important;
     visibility: hidden !important;

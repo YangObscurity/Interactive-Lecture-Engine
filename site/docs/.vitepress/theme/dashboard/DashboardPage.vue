@@ -77,8 +77,12 @@ let pendingDashboardCss: Promise<void> | null = null
 
 function ensureDashboardCss(): Promise<void> {
   if (typeof document === 'undefined' || !document.head) return Promise.resolve()
-  const existing = document.querySelector<HTMLLinkElement>('link[data-lec-css="dashboard"]')
-  if (existing?.dataset.loaded || Boolean(existing?.sheet)) return Promise.resolve()
+  let existing = document.querySelector<HTMLLinkElement>('link[data-lec-css="dashboard"]')
+  if (existing?.dataset.loaded === 'error') {
+    existing.remove()
+    existing = null
+  }
+  if (existing?.dataset.loaded === '1' || Boolean(existing?.sheet)) return Promise.resolve()
   if (pendingDashboardCss) return pendingDashboardCss
 
   const link = existing ?? document.createElement('link')
@@ -115,6 +119,7 @@ function ensureDashboardCss(): Promise<void> {
     }
     const onError = () => {
       link.dataset.loaded = 'error'
+      link.remove()
       done()
     }
     link.addEventListener('load', onLoad, { once: true })

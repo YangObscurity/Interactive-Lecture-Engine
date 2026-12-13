@@ -1244,6 +1244,14 @@ describe('client LectureSearchEngine: instant title results, progress, scope and
     expect(reclamationManager.trim('idle')).toBeGreaterThanOrEqual(1)
     expect(reclamationManager.describe().pools['search.shards'].entries).toBe(0)
     expect(engine.query('en', 'English Title', 'all', null).totalHits).toBe(1)
+
+    // Reload root shards then verify trim('access') clears loadedShardKeys and queues re-fetch cleanly
+    await engine.ensureLoaded('root', null)
+    await vi.waitFor(() => expect(engine.getLoadState('root', true).phase).toBe('ready'), { timeout: 5_000, interval: 5 })
+    expect(rootState.loadedShardKeys.size).toBeGreaterThanOrEqual(1)
+    expect(reclamationManager.trim('access')).toBeGreaterThanOrEqual(1)
+    expect(rootState.loadedShardKeys.size).toBe(0)
+    expect(rootState.evictedShardsByKey.size).toBeGreaterThanOrEqual(1)
     engine.destroy()
   })
 })

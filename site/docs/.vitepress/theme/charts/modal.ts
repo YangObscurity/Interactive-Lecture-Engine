@@ -89,7 +89,11 @@ const pendingModalCss = new Map<string, Promise<void>>()
 
 function ensureStylesheetLink(id: string, href: string): Promise<void> {
   if (typeof document === 'undefined' || !document.head) return Promise.resolve()
-  const existing = document.querySelector<HTMLLinkElement>(`link[data-lec-css="${id}"]`)
+  let existing = document.querySelector<HTMLLinkElement>(`link[data-lec-css="${id}"]`)
+  if (existing?.dataset.loaded === 'error') {
+    existing.remove()
+    existing = null
+  }
   if (existing?.dataset.loaded === '1' || Boolean(existing?.sheet)) return Promise.resolve()
   const inflight = pendingModalCss.get(id)
   if (inflight) return inflight
@@ -128,6 +132,7 @@ function ensureStylesheetLink(id: string, href: string): Promise<void> {
     }
     const onError = () => {
       link.dataset.loaded = 'error'
+      link.remove()
       done()
     }
     link.addEventListener('load', onLoad, { once: true })

@@ -335,6 +335,11 @@ const panelProps = computed<SearchPanelProps>(() => {
 })
 
 function prewarmSearchPanel(): void {
+  if (typeof document !== 'undefined') {
+    const domTheme = document.documentElement.getAttribute('data-lec-theme')
+    const rtTheme = slotRuntime.activeTheme?.value
+    if (domTheme && rtTheme && domTheme !== rtTheme) return
+  }
   slotRuntime.preload?.('SearchPanel')
 }
 

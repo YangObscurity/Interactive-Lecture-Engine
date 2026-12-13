@@ -62,6 +62,7 @@ const { lectureInfo, currentSection } = useLectureContext()
 const companionCaps = companionRuntime()
 
 const isHistoryOpen = ref(false)
+const isUploading = ref(false)
 const activeSessionId = companionSessionStore.activeSessionId
 const byokConfig = ref<ByokConfig>(readByokConfig())
 const byokVerifyStatus = ref<ByokVerifyStatus>(getByokVerifyState().status)
@@ -70,6 +71,8 @@ const rateLimitSec = ref<number>(0)
 let rateLimitTimer: ReturnType<typeof setInterval> | null = null
 let pendingReload: Promise<void> | null = null
 let activeTurnEpoch = 0
+let reloadSeq = 0
+let isUnmounted = false
 
 function clearRateLimitTimer(): void {
   if (rateLimitTimer !== null) {
@@ -199,6 +202,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  isUnmounted = true
   emit('streaming-change', false)
   if (typeof window !== 'undefined') {
     window.removeEventListener(BYOK_CHANGED_EVENT, refreshByok)
@@ -248,9 +252,9 @@ const {
 companionSessionStore.registerAbort(() => stopStreaming())
 
 watch(
-  isStreaming,
-  (streaming) => {
-    emit('streaming-change', streaming)
+  [isStreaming, isUploading],
+  ([streaming, uploading]) => {
+    emit('streaming-change', streaming || uploading)
   },
   { immediate: true }
 )
@@ -258,17 +262,18 @@ watch(
 const reloadLectureSessions = (): Promise<void> => {
   const lecId = lectureInfo.value.lectureId || 'global'
   const startEpoch = activeTurnEpoch
+  const seq = ++reloadSeq
   const task = (async () => {
     try {
       const { sessionId, messages: dbMsgs } = await companionSessionStore.loadForLecture(lecId)
-      if (activeTurnEpoch !== startEpoch || isStreaming.value) return
+      if (isUnmounted || seq !== reloadSeq || activeTurnEpoch !== startEpoch || isStreaming.value) return
       difyClear()
       if (sessionId) {
         setConversationId(companionSessionStore.getConversationId(sessionId))
         difyMessages.value = dbMessagesToChatMessages(dbMsgs, t('ai.noSelection'))
       }
     } catch {
-      if (activeTurnEpoch !== startEpoch || isStreaming.value) return
+      if (isUnmounted || seq !== reloadSeq || activeTurnEpoch !== startEpoch || isStreaming.value) return
       difyClear()
     }
   })().finally(() => {
@@ -279,7 +284,7 @@ const reloadLectureSessions = (): Promise<void> => {
 }
 
 watch(
-  () => lectureInfo.value.lectureId,
+  [() => lectureInfo.value.lectureId, () => companionSessionStore.ownerSwitchVersion.value],
   () => {
     void reloadLectureSessions()
   },
@@ -412,6 +417,7 @@ const handleStop = () => {
 }
 
 const handleUploadPptx = async (file: File) => {
+  isUploading.value = true
   difyMessages.value.push({
     id: 'msg_' + Date.now() + '_u',
     role: 'user',
@@ -430,12 +436,14 @@ const handleUploadPptx = async (file: File) => {
 
   try {
     const res = await uploadAndMapPptx(file)
+    if (isUnmounted) return
     const botIdx = difyMessages.value.findIndex((m) => m.id === botMsgId)
     if (botIdx !== -1 && difyMessages.value[botIdx]) {
       difyMessages.value[botIdx]!.content = res.formattedMarkdown
       difyMessages.value[botIdx]!.isStreaming = false
     }
   } catch (err: unknown) {
+    if (isUnmounted) return
     const errorMsg = err instanceof Error ? err.message : String(err)
     const botIdx = difyMessages.value.findIndex((m) => m.id === botMsgId)
     if (botIdx !== -1 && difyMessages.value[botIdx]) {
@@ -444,6 +452,8 @@ const handleUploadPptx = async (file: File) => {
       difyMessages.value[botIdx]!.errorDetail = errorMsg
       difyMessages.value[botIdx]!.isStreaming = false
     }
+  } finally {
+    isUploading.value = false
   }
 }
 

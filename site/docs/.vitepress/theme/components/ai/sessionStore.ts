@@ -15,7 +15,7 @@ import { ref, type Ref } from 'vue'
 import { BRANDING } from '../../../site.config.mts'
 import { currentLang, translate } from '../../../i18n/index.ts'
 import { accessVersion } from '../../access/store'
-import { subscribeSession, type SessionState } from '../../auth/session'
+import { subscribeSession, currentSession, type SessionState } from '../../auth/session'
 import { ReclaimablePool, reclamationManager, type ReclaimableAdapter, type TrimMode } from '../../core/reclamation'
 import { aiState } from './aiState'
 import { showMessageToast } from './toast'
@@ -38,6 +38,7 @@ export interface SessionRepoLike {
   clearSessions(lectureId: string): Promise<boolean>
   memoryStats?(): { entries: number; approxBytes: number }
   clearMemoryFallback?(): number
+  trimMemoryFallback?(maxKeep?: number): number
 }
 
 export interface TurnSnapshot {
@@ -88,6 +89,7 @@ export interface CompanionSessionStore {
   activeLectureId: Ref<string>
   sessions: Ref<AiSession[]>
   draftSession: Ref<AiSession | null>
+  ownerSwitchVersion: Ref<number>
   getConversationId(sessionId: string): string
   setConversationId(sessionId: string, conversationId: string): void
   registerAbort(abortFn: (() => void) | null): void
@@ -107,6 +109,7 @@ export interface SessionStoreOptions {
   maxEntries?: number
   registerPool?: boolean
   subscribeSession?: (listener: (s: SessionState) => void) => () => void
+  getInitialSession?: () => SessionState
   now?: () => number
 }
 
@@ -135,20 +138,29 @@ export function createSessionStore(
   })
   sessionPool.setAccessEpoch(accessVersion())
 
+  const shouldRegisterPool = options.registerPool ?? repo === neonRepository
+  const subSession = options.subscribeSession ?? (shouldRegisterPool ? subscribeSession : undefined)
+  const initialSessionReader =
+    options.getInitialSession ?? (shouldRegisterPool && !options.subscribeSession ? currentSession : undefined)
+
+  const persistedSessionIds = new Set<string>()
+  const ownerSwitchVersion = ref(0)
   let pendingExplicitSession: AiSession | null = null
   let currentTurnId = 0
   let abortedTurnId = 0
+  let loadSeq = 0
   let abortStreamCallback: (() => void) | null = null
   let initialPurgeDone = options.purgeOnFirstLoad === false
-  let lastOwnerKey: string | null = null
+  let lastOwnerKey: string | null = initialSessionReader ? ownerKeyOf(initialSessionReader()) : null
 
   function isPersistedSession(sessionId: string): boolean {
     if (!sessionId) return false
-    return sessionPool.get(sessionId)?.persisted === true
+    return persistedSessionIds.has(sessionId) || sessions.value.some((s) => s.id === sessionId)
   }
 
   function markPersistedSession(sessionId: string): void {
     if (!sessionId) return
+    persistedSessionIds.add(sessionId)
     const prev = sessionPool.peek(sessionId)
     sessionPool.set(sessionId, { persisted: true, conversationId: prev?.conversationId })
   }
@@ -176,17 +188,18 @@ export function createSessionStore(
   }
 
   function clearForOwnerSwitch(): void {
+    loadSeq += 1
     abortActiveStream()
+    persistedSessionIds.clear()
     sessionPool.clear('access')
     sessions.value = []
     draftSession.value = null
     pendingExplicitSession = null
     syncGlobalSessionId('')
     repo.clearMemoryFallback?.()
+    ownerSwitchVersion.value += 1
   }
 
-  const shouldRegisterPool = options.registerPool ?? repo === neonRepository
-  const subSession = options.subscribeSession ?? (shouldRegisterPool ? subscribeSession : undefined)
   if (subSession) {
     subSession((s) => {
       const nextOwner = ownerKeyOf(s)
@@ -218,13 +231,16 @@ export function createSessionStore(
           return cleared + fbCleared
         }
         if (mode === 'idle') {
-          return sessionPool.pruneExpired() + sessionPool.trimTo(Math.min(10, maxEntries), 'trim')
+          return (
+            sessionPool.pruneExpired() +
+            sessionPool.trimTo(Math.min(10, maxEntries), 'trim') +
+            (repo.trimMemoryFallback?.(16) ?? 0)
+          )
         }
         return sessionPool.pruneExpired()
       },
       onAccessChange(nextEpoch: number): void {
         sessionPool.setAccessEpoch(nextEpoch)
-        clearForOwnerSwitch()
       },
     }
     reclamationManager.register(adapter)
@@ -252,6 +268,7 @@ export function createSessionStore(
   }
 
   async function loadForLecture(lectureId: string): Promise<{ sessionId: string; messages: AiMessage[] }> {
+    const seq = ++loadSeq
     const normalized = lectureId || 'global'
     if (activeLectureId.value && activeLectureId.value.toLowerCase() !== normalized.toLowerCase()) {
       abortActiveStream()
@@ -269,6 +286,9 @@ export function createSessionStore(
     }
 
     const list = await repo.getSessions(normalized)
+    if (seq !== loadSeq) {
+      return { sessionId: '', messages: [] }
+    }
     sessions.value = list
     for (const s of list) {
       markPersistedSession(s.id)
@@ -278,14 +298,23 @@ export function createSessionStore(
     const explicit = pendingExplicitSession
     if (explicit && explicit.lecture_id.toLowerCase() === normalized.toLowerCase()) {
       pendingExplicitSession = null
+      markPersistedSession(explicit.id)
       syncGlobalSessionId(explicit.id)
       const msgs = await repo.getMessages(explicit.id)
+      if (seq !== loadSeq) {
+        return { sessionId: '', messages: [] }
+      }
       return { sessionId: explicit.id, messages: msgs }
     }
     if (!explicit && sessions.value.length > 0) {
       const target = sessions.value[0]!
+      // Re-promote selected active session so lists > maxEntries never evict target before beginTurn
+      markPersistedSession(target.id)
       syncGlobalSessionId(target.id)
       const msgs = await repo.getMessages(target.id)
+      if (seq !== loadSeq) {
+        return { sessionId: '', messages: [] }
+      }
       return { sessionId: target.id, messages: msgs }
     }
 
@@ -439,6 +468,10 @@ export function createSessionStore(
       showMessageToast(translate(currentLang(), 'ai.errPersistFailed', { detail }))
       throw err
     }
+    for (const s of sessions.value) {
+      persistedSessionIds.delete(s.id)
+      sessionPool.delete(s.id)
+    }
     sessions.value = []
     draftSession.value = null
     syncGlobalSessionId('')
@@ -449,6 +482,7 @@ export function createSessionStore(
     activeLectureId,
     sessions,
     draftSession,
+    ownerSwitchVersion,
     getConversationId,
     setConversationId,
     registerAbort,

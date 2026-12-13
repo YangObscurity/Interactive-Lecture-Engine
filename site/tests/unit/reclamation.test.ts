@@ -483,18 +483,55 @@ describe('neonRepository LocalStorageAdapter memoryFallback discipline', () => {
 })
 
 describe('sessionStore LRU cap 50 & auth owner switch cleanup', () => {
-  it('bounds persistedSessionIds/conversationIds to 50 and clears on auth owner switch', async () => {
-    const repo: SessionRepoLike & { memoryStats(): { entries: number; approxBytes: number }; clearMemoryFallback(): number } = {
-      getSessions: async () => [],
-      createSession: async (p) => ({
-        id: p.id || 's',
-        lecture_id: p.lecture_id,
-        group_id: p.group_id,
-        title: p.title || 't',
-        is_archived: false,
-        created_at: '2026-01-01T00:00:00.000Z',
-        updated_at: '2026-01-01T00:00:00.000Z',
-      }),
+  it('keeps persisted identity past LRU 50 eviction, preserves sessions on onAccessChange, and cancels stale loads on owner switch', async () => {
+    let createCalls = 0
+    let resolveDelayedSessions: (list: Array<{
+      id: string
+      lecture_id: string
+      group_id: string
+      title: string
+      is_archived: boolean
+      created_at: string
+      updated_at: string
+    }>) => void = () => {}
+    let delayNextGetSessions = false
+
+    const repo: SessionRepoLike & {
+      memoryStats(): { entries: number; approxBytes: number }
+      clearMemoryFallback(): number
+      trimMemoryFallback(maxKeep?: number): number
+    } = {
+      getSessions: async () => {
+        if (delayNextGetSessions) {
+          delayNextGetSessions = false
+          return new Promise((resolve) => {
+            resolveDelayedSessions = resolve
+          })
+        }
+        return [
+          {
+            id: 'persisted-old-1',
+            lecture_id: 'mea-l01',
+            group_id: 'mea',
+            title: 'Persisted Lecture Session',
+            is_archived: false,
+            created_at: '2026-01-01T00:00:00.000Z',
+            updated_at: '2026-01-01T00:00:00.000Z',
+          },
+        ]
+      },
+      createSession: async (p) => {
+        createCalls += 1
+        return {
+          id: p.id || 's',
+          lecture_id: p.lecture_id,
+          group_id: p.group_id,
+          title: p.title || 't',
+          is_archived: false,
+          created_at: '2026-01-01T00:00:00.000Z',
+          updated_at: '2026-01-01T00:00:00.000Z',
+        }
+      },
       updateSessionTitle: async () => true,
       getMessages: async () => [],
       appendMessage: async (p) => ({
@@ -511,6 +548,7 @@ describe('sessionStore LRU cap 50 & auth owner switch cleanup', () => {
       clearSessions: async () => true,
       memoryStats: () => ({ entries: 0, approxBytes: 0 }),
       clearMemoryFallback: () => 0,
+      trimMemoryFallback: () => 0,
     }
 
     const sessionSubs = new Set<(s: SessionState) => void>()
@@ -521,9 +559,25 @@ describe('sessionStore LRU cap 50 & auth owner switch cleanup', () => {
         sessionSubs.add(l)
         return () => sessionSubs.delete(l)
       },
+      getInitialSession: () => ({
+        status: 'authenticated',
+        user: { id: 'alice', name: null, email: null },
+        roles: [],
+        groups: [],
+        logoutUrl: null,
+      }),
     })
 
-    // Insert 60 sessions -> LRU caps at 50 with 10 evictions
+    // Seed an active persisted session
+    await store.loadForLecture('mea-l01')
+    expect(store.activeSessionId.value).toBe('persisted-old-1')
+
+    // Access epoch bump for the same user must retain active AI sessions
+    reclamationManager.onAccessChange(3)
+    expect(store.activeSessionId.value).toBe('persisted-old-1')
+    expect(store.sessions.value).toHaveLength(1)
+
+    // Insert 60 sessions (+ 1 initial persisted session = 61 total) -> LRU caps at 50 with 11 evictions
     for (let i = 1; i <= 60; i++) {
       await store.selectSession(`sess-${i}`)
       store.setConversationId(`sess-${i}`, `conv-${i}`)
@@ -531,19 +585,48 @@ describe('sessionStore LRU cap 50 & auth owner switch cleanup', () => {
     const stats = reclamationManager.describe().pools['ai.sessions']
     expect(stats.maxEntries).toBe(50)
     expect(stats.entries).toBe(50)
-    expect(stats.evictions).toBe(10)
+    expect(stats.evictions).toBe(11)
     expect(stats.memoryFallbackEntries).toBe(0)
     expect(store.getConversationId('sess-1')).toBe('')
     expect(store.getConversationId('sess-60')).toBe('conv-60')
 
-    // Auth owner switch (alice -> bob) clears session pool
-    for (const l of sessionSubs) {
-      l({ status: 'authenticated', user: { id: 'alice', name: null, email: null }, roles: [], groups: [], logoutUrl: null })
-    }
+    // Re-selecting sess-1 (LRU-evicted from conversationId pool) must NOT call createSession again
+    await store.selectSession('sess-1')
+    const snap = store.beginTurn('mea-l01', 'mea', 'Follow-up')
+    expect(snap.isDraft).toBe(false)
+    await store.commitTurn({
+      snapshot: snap,
+      sessionTitle: 'Follow-up',
+      userMessage: { id: 'u1', role: 'user', content: 'hi', createdAt: 1 },
+      assistantMessage: { id: 'a1', role: 'assistant', content: 'ok', createdAt: 2 },
+    })
+    expect(createCalls).toBe(0)
+
+    // In-flight loadForLecture must be discarded and ownerSwitchVersion bumped when owner changes (alice -> bob)
+    delayNextGetSessions = true
+    const beforeSwitchVer = store.ownerSwitchVersion.value
+    const pendingLoad = store.loadForLecture('mea-l01')
     for (const l of sessionSubs) {
       l({ status: 'authenticated', user: { id: 'bob', name: null, email: null }, roles: [], groups: [], logoutUrl: null })
     }
+    expect(store.ownerSwitchVersion.value).toBe(beforeSwitchVer + 1)
     expect(reclamationManager.describe().pools['ai.sessions'].entries).toBe(0)
     expect(store.getConversationId('sess-60')).toBe('')
+
+    resolveDelayedSessions([
+      {
+        id: 'alice-late-sess',
+        lecture_id: 'mea-l01',
+        group_id: 'mea',
+        title: 'Stale',
+        is_archived: false,
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:00.000Z',
+      },
+    ])
+    const staleRes = await pendingLoad
+    expect(staleRes.sessionId).toBe('')
+    expect(store.sessions.value).toEqual([])
+    expect(store.activeSessionId.value).toBe('')
   })
 })

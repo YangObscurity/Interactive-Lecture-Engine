@@ -284,6 +284,8 @@ test.describe('Phase 2 perf & reclamation gates', () => {
       expect(meaIndex.apiCalls.filter((c) => c.url.startsWith('/api/db/sessions'))).toEqual([])
       expect(meaIndex.apiCalls.filter((c) => c.url.startsWith('/api/db/messages'))).toEqual([])
       expect(meaIndex.heavyAiShikiKatexJsUrls).toEqual([])
+      expect(meaIndex.jsDecodedBytes, `/mea/ (${mode}) decoded JS`).toBeLessThanOrEqual(650_000)
+      expect(meaIndex.jsRequestCount, `/mea/ (${mode}) JS request count`).toBeLessThanOrEqual(12)
 
       const meaL01 = await measureColdRoute(page, '/mea/L01', mode)
       expect(meaL01.apiCalls.filter((c) => c.url.startsWith('/api/db/sessions'))).toEqual([])
@@ -293,7 +295,10 @@ test.describe('Phase 2 perf & reclamation gates', () => {
       expect(meaL01.jsDecodedBytes, `/mea/L01 (${mode}) decoded JS`).toBeLessThanOrEqual(1_450_000)
 
       const meaL02 = await measureColdRoute(page, '/mea/L02', mode)
+      expect(meaL02.heavyAiShikiKatexJsUrls).toEqual([])
       expect(meaL02.photoswipeJsUrls, `/mea/L02 (${mode}) eager photoswipe`).toEqual([])
+      expect(meaL02.jsDecodedBytes, `/mea/L02 (${mode}) decoded JS`).toBeLessThanOrEqual(1_450_000)
+      expect(meaL02.jsRequestCount, `/mea/L02 (${mode}) JS request count`).toBeLessThanOrEqual(16)
 
       expect(pageErrors).toEqual([])
       expect(consoleErrors.filter((e) => !isBackend503Noise(e))).toEqual([])
@@ -318,12 +323,20 @@ test.describe('Phase 2 perf & reclamation gates', () => {
     await cdp.send('HeapProfiler.enable')
 
     let delayShards = true
+    let shardInterceptCount = 0
+    let resolveFirstShardIntercept: (() => void) | null = null
+    const firstShardIntercepted = new Promise<void>((resolve) => {
+      resolveFirstShardIntercept = resolve
+    })
     let shardResponsesAfterAbort = 0
     let trackPostAbortResponses = false
     await page.route(
       (u) => /\/search\/root\/shards\/[^/]+\.sz$/.test(u.pathname),
       async (route) => {
         if (delayShards) {
+          shardInterceptCount += 1
+          resolveFirstShardIntercept?.()
+          resolveFirstShardIntercept = null
           await new Promise((r) => setTimeout(r, 200))
         }
         await route.continue().catch(() => {})
@@ -362,7 +375,8 @@ test.describe('Phase 2 perf & reclamation gates', () => {
     await expect(searchSlot).toBeVisible()
     const searchInput = page.locator('#lec-search-input')
     await searchInput.fill('误差')
-    await page.waitForTimeout(50)
+    await Promise.race([firstShardIntercepted, page.waitForTimeout(3000)])
+    expect(shardInterceptCount, 'shard request should be in-flight before closeSearch').toBeGreaterThan(0)
     await page.keyboard.press('Escape')
     await expect(searchSlot).toBeHidden()
     const entriesAtAbort = (await readMemoryPanel(page)).pools['search.shards'].entries

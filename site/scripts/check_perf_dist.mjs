@@ -67,8 +67,8 @@ function broken(msg) {
   process.exit(2)
 }
 
-if (!fs.existsSync(path.join(DIST, 'index.html'))) {
-  broken(`no build found at ${DIST} (run build first)`)
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 function walkJs(dir, out = []) {
@@ -77,6 +77,16 @@ function walkJs(dir, out = []) {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) walkJs(full, out)
     else if (entry.name.endsWith('.js')) out.push(full)
+  }
+  return out
+}
+
+function walkHtml(dir, base = dir, out = []) {
+  if (!fs.existsSync(dir)) return out
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) walkHtml(full, base, out)
+    else if (entry.name.endsWith('.html')) out.push(path.relative(base, full).replace(/\\/g, '/'))
   }
   return out
 }
@@ -106,176 +116,208 @@ function extractModulePreloads(html) {
 const failures = []
 const fail = (gate, msg) => failures.push(`[${gate}] ${msg}`)
 
-const assetsDir = path.join(DIST, 'assets')
-const chunksDir = path.join(assetsDir, 'chunks')
-if (!fs.existsSync(chunksDir)) broken(`missing chunks directory at ${chunksDir}`)
-
-const chunkFiles = fs.readdirSync(chunksDir)
-const assetFiles = fs.readdirSync(assetsDir)
-
-// ---- G1: theme.*.js raw & gz9 ----
-const themeFile = chunkFiles.find((f) => /^theme\..+\.js$/.test(f))
-let themeBuf = Buffer.alloc(0)
-let themeStr = ''
+let themeFile = null
 let themeRaw = 0
 let themeGz9 = 0
-
-if (!themeFile) {
-  fail('G1', 'assets/chunks/theme.*.js not found')
-} else {
-  themeBuf = fs.readFileSync(path.join(chunksDir, themeFile))
-  themeStr = themeBuf.toString('utf8')
-  themeRaw = themeBuf.length
-  themeGz9 = gz9Size(themeBuf)
-  if (themeRaw > LIMITS.themeJsRaw) {
-    fail('G1', `${themeFile} raw ${themeRaw} B > ${LIMITS.themeJsRaw} B`)
-  }
-  if (themeGz9 > LIMITS.themeJsGz9) {
-    fail('G1', `${themeFile} gz9 ${themeGz9} B > ${LIMITS.themeJsGz9} B`)
-  }
-}
-
-// ---- G2: chunk count, total JS raw, 0 wasm, 0 unused Shiki grammars ----
-const jsChunks = chunkFiles.filter((f) => f.endsWith('.js'))
-const allJsFiles = walkJs(assetsDir)
-const totalJsRaw = allJsFiles.reduce((sum, p) => sum + fs.statSync(p).size, 0)
-const wasmChunks = jsChunks.filter((f) => /^wasm\..+\.js$/.test(f))
-const unusedGrammarChunks = jsChunks.filter((f) =>
-  UNUSED_SHIKI_GRAMMARS.some((g) => new RegExp(`^${g}\\..+\\.js$`).test(f)),
-)
-
-if (jsChunks.length > LIMITS.jsChunkCount) {
-  fail('G2', `assets/chunks/*.js count ${jsChunks.length} > ${LIMITS.jsChunkCount}`)
-}
-if (totalJsRaw > LIMITS.totalJsRaw) {
-  fail('G2', `total assets/**/*.js raw ${totalJsRaw} B > ${LIMITS.totalJsRaw} B`)
-}
-if (wasmChunks.length > 0) {
-  fail('G2', `unexpected wasm chunks: ${wasmChunks.join(', ')}`)
-}
-if (unusedGrammarChunks.length > 0) {
-  fail('G2', `unexpected unused Shiki grammar chunks: ${unusedGrammarChunks.join(', ')}`)
-}
-
-// ---- G3: dynamic splits & zero heavy modulepreloads ----
-const dashboardLeakMarkers = [
-  'dsh.title',
-  'dsh.modeLocal',
-  'dsh.nav.gPersonal',
-  'dsh.nav.overview',
-  'dsh.gate.signinTitle',
-  'dsh.common.previewChanges',
-  '有未保存的改动',
-  'Local author mode',
-]
-const enCoreLeakMarkers = [
-  'Previous lecture',
-  'Next lecture',
-  'Search lecture titles, sections or text',
-  'Open the lecture engine dashboard',
-]
-const curriculumLeakMarkers = [
-  'curriculum.data',
-  '误差与不确定度',
-  '"mea-l01"',
-]
-
-if (themeFile) {
-  for (const marker of dashboardLeakMarkers) {
-    if (themeStr.includes(marker)) fail('G3', `${themeFile} contains dashboard i18n marker "${marker}"`)
-  }
-  for (const marker of enCoreLeakMarkers) {
-    if (themeStr.includes(marker)) fail('G3', `${themeFile} contains non-root en core marker "${marker}"`)
-  }
-  if (themeStr.includes('ALLOW_UNKNOWN_PROTOCOLS')) {
-    fail('G3', `${themeFile} bundles DOMPurify (ALLOW_UNKNOWN_PROTOCOLS)`)
-  }
-  for (const marker of curriculumLeakMarkers) {
-    if (themeStr.includes(marker)) fail('G3', `${themeFile} inlines curriculum.data marker "${marker}"`)
-  }
-}
-
-const canvasDataChunk = jsChunks.find((f) => /^canvas\.data\..+\.js$/.test(f)) ?? null
-const seedDataChunk = jsChunks.find((f) => /^seed\.data\..+\.js$/.test(f)) ?? null
-const dashboardZhChunk = jsChunks.find((f) => /^dashboard\.zh-CN\..+\.js$/.test(f)) ?? null
-const dashboardEnChunk = jsChunks.find((f) => /^dashboard\.en\..+\.js$/.test(f)) ?? null
-const enCoreChunk = jsChunks.find((f) => /^en\..+\.js$/.test(f)) ?? null
-
-if (!canvasDataChunk) fail('G3', 'missing async chunk canvas.data.*.js')
-if (!seedDataChunk) fail('G3', 'missing async chunk seed.data.*.js')
-if (!dashboardZhChunk) fail('G3', 'missing lazy i18n chunk dashboard.zh-CN.*.js')
-if (!dashboardEnChunk) fail('G3', 'missing lazy i18n chunk dashboard.en.*.js')
-if (!enCoreChunk) fail('G3', 'missing lazy i18n chunk en.*.js')
-
-// ---- G4: style.*.css raw, gz9, 0 .db- rules, 0 .pswp rules ----
-const styleFile = assetFiles.find((f) => /^style\..+\.css$/.test(f)) ?? null
+let jsChunks = []
+let allJsFiles = []
+let totalJsRaw = 0
+let wasmChunks = []
+let unusedGrammarChunks = []
+let canvasDataChunk = null
+let seedDataChunk = null
+let dashboardZhChunk = null
+let dashboardEnChunk = null
+let enCoreChunk = null
+let styleFile = null
 let styleRaw = 0
 let styleGz9 = 0
 let dbRuleHits = 0
 let pswpRuleHits = 0
-
-if (!styleFile) {
-  fail('G4', 'assets/style.*.css not found')
-} else {
-  const styleBuf = fs.readFileSync(path.join(assetsDir, styleFile))
-  const styleStr = styleBuf.toString('utf8')
-  styleRaw = styleBuf.length
-  styleGz9 = gz9Size(styleBuf)
-  dbRuleHits = (styleStr.match(/\.db-[a-zA-Z0-9_-]+/g) ?? []).length
-  pswpRuleHits = (styleStr.match(/\.pswp(?:\b|--|__)/g) ?? []).length
-
-  if (styleRaw > LIMITS.styleCssRaw) {
-    fail('G4', `${styleFile} raw ${styleRaw} B > ${LIMITS.styleCssRaw} B`)
-  }
-  if (styleGz9 > LIMITS.styleCssGz9) {
-    fail('G4', `${styleFile} gz9 ${styleGz9} B > ${LIMITS.styleCssGz9} B`)
-  }
-  if (dbRuleHits > 0) {
-    fail('G4', `${styleFile} contains ${dbRuleHits} .db- Dashboard rules (expected 0)`)
-  }
-  if (pswpRuleHits > 0) {
-    fail('G4', `${styleFile} contains ${pswpRuleHits} .pswp PhotoSwipe rules (expected 0)`)
-  }
-}
-
-// ---- G3 modulepreloads & G5 __VP_SITE_DATA__ on HTML routes ----
 const htmlMetrics = {}
-for (const rel of TARGET_HTML_ROUTES) {
-  const full = path.join(DIST, rel)
-  if (!fs.existsSync(full)) {
-    fail('G5', `missing HTML route ${rel}`)
-    continue
-  }
-  const html = fs.readFileSync(full, 'utf8')
-  const preloads = extractModulePreloads(html)
-  const badPreloads = preloads.filter((href) =>
-    FORBIDDEN_MODULEPRELOAD_TOKENS.some((tok) => href.toLowerCase().includes(tok.toLowerCase())),
-  )
-  if (badPreloads.length > 0) {
-    fail('G3', `${rel} modulepreload includes forbidden chunks: ${badPreloads.join(', ')}`)
+let htmlFileCount = 0
+
+try {
+  if (!fs.existsSync(path.join(DIST, 'index.html'))) {
+    broken(`no build found at ${DIST} (run build first)`)
   }
 
-  const siteDataBytes = parseSiteDataBytes(html)
-  if (siteDataBytes === null) {
-    fail('G5', `${rel} missing window.__VP_SITE_DATA__`)
-  } else if (siteDataBytes > LIMITS.siteDataBytes) {
-    fail('G5', `${rel} __VP_SITE_DATA__ ${siteDataBytes} B > ${LIMITS.siteDataBytes} B`)
-  }
-  if (styleFile) {
-    const expectedStyleHref = `/assets/${styleFile}`
-    const styleLinkMatch = new RegExp(
-      `<link\\b[^>]*\\brel=["']preload stylesheet["'][^>]*\\bhref=["']${expectedStyleHref.replace(/\./g, '\\.')}["']`,
-      'i',
-    ).test(html)
-    if (!styleLinkMatch) {
-      fail('G4', `${rel} missing <link rel="preload stylesheet" href="${expectedStyleHref}">`)
+  const assetsDir = path.join(DIST, 'assets')
+  const chunksDir = path.join(assetsDir, 'chunks')
+  if (!fs.existsSync(chunksDir)) broken(`missing chunks directory at ${chunksDir}`)
+
+  const chunkFiles = fs.readdirSync(chunksDir)
+  const assetFiles = fs.readdirSync(assetsDir)
+
+  // ---- G1: theme.*.js raw & gz9 ----
+  themeFile = chunkFiles.find((f) => /^theme\..+\.js$/.test(f)) ?? null
+  let themeStr = ''
+
+  if (!themeFile) {
+    fail('G1', 'assets/chunks/theme.*.js not found')
+  } else {
+    const themeBuf = fs.readFileSync(path.join(chunksDir, themeFile))
+    themeStr = themeBuf.toString('utf8')
+    themeRaw = themeBuf.length
+    themeGz9 = gz9Size(themeBuf)
+    if (themeRaw > LIMITS.themeJsRaw) {
+      fail('G1', `${themeFile} raw ${themeRaw} B > ${LIMITS.themeJsRaw} B`)
+    }
+    if (themeGz9 > LIMITS.themeJsGz9) {
+      fail('G1', `${themeFile} gz9 ${themeGz9} B > ${LIMITS.themeJsGz9} B`)
     }
   }
-  htmlMetrics[rel] = {
-    modulepreloadCount: preloads.length,
-    modulepreloads: preloads,
-    siteDataBytes,
+
+  // ---- G2: chunk count, total JS raw, 0 wasm, 0 unused Shiki grammars ----
+  jsChunks = chunkFiles.filter((f) => f.endsWith('.js'))
+  allJsFiles = walkJs(assetsDir)
+  totalJsRaw = allJsFiles.reduce((sum, p) => sum + fs.statSync(p).size, 0)
+  wasmChunks = jsChunks.filter((f) => /^wasm\..+\.js$/.test(f))
+  unusedGrammarChunks = jsChunks.filter((f) =>
+    UNUSED_SHIKI_GRAMMARS.some((g) => new RegExp(`^${escapeRegExp(g)}\\..+\\.js$`).test(f)),
+  )
+
+  if (jsChunks.length > LIMITS.jsChunkCount) {
+    fail('G2', `assets/chunks/*.js count ${jsChunks.length} > ${LIMITS.jsChunkCount}`)
   }
+  if (totalJsRaw > LIMITS.totalJsRaw) {
+    fail('G2', `total assets/**/*.js raw ${totalJsRaw} B > ${LIMITS.totalJsRaw} B`)
+  }
+  if (wasmChunks.length > 0) {
+    fail('G2', `unexpected wasm chunks: ${wasmChunks.join(', ')}`)
+  }
+  if (unusedGrammarChunks.length > 0) {
+    fail('G2', `unexpected unused Shiki grammar chunks: ${unusedGrammarChunks.join(', ')}`)
+  }
+
+  // ---- G3: dynamic splits & zero heavy modulepreloads ----
+  const dashboardLeakMarkers = [
+    'dsh.title',
+    'dsh.modeLocal',
+    'dsh.nav.gPersonal',
+    'dsh.nav.overview',
+    'dsh.gate.signinTitle',
+    'dsh.common.previewChanges',
+    '有未保存的改动',
+    'Local author mode',
+  ]
+  const enCoreLeakMarkers = [
+    'Previous lecture',
+    'Next lecture',
+    'Search lecture titles, sections or text',
+    'Open the lecture engine dashboard',
+  ]
+  const curriculumLeakMarkers = [
+    'curriculum.data',
+    '误差与不确定度',
+    '"mea-l01"',
+  ]
+
+  if (themeFile) {
+    for (const marker of dashboardLeakMarkers) {
+      if (themeStr.includes(marker)) fail('G3', `${themeFile} contains dashboard i18n marker "${marker}"`)
+    }
+    for (const marker of enCoreLeakMarkers) {
+      if (themeStr.includes(marker)) fail('G3', `${themeFile} contains non-root en core marker "${marker}"`)
+    }
+    if (themeStr.includes('ALLOW_UNKNOWN_PROTOCOLS')) {
+      fail('G3', `${themeFile} bundles DOMPurify (ALLOW_UNKNOWN_PROTOCOLS)`)
+    }
+    for (const marker of curriculumLeakMarkers) {
+      if (themeStr.includes(marker)) fail('G3', `${themeFile} inlines curriculum.data marker "${marker}"`)
+    }
+  }
+
+  canvasDataChunk = jsChunks.find((f) => /^canvas\.data\..+\.js$/.test(f)) ?? null
+  seedDataChunk = jsChunks.find((f) => /^seed\.data\..+\.js$/.test(f)) ?? null
+  dashboardZhChunk = jsChunks.find((f) => /^dashboard\.zh-CN\..+\.js$/.test(f)) ?? null
+  dashboardEnChunk = jsChunks.find((f) => /^dashboard\.en\..+\.js$/.test(f)) ?? null
+  enCoreChunk = jsChunks.find((f) => /^en\..+\.js$/.test(f)) ?? null
+
+  if (!canvasDataChunk) fail('G3', 'missing async chunk canvas.data.*.js')
+  if (!seedDataChunk) fail('G3', 'missing async chunk seed.data.*.js')
+  if (!dashboardZhChunk) fail('G3', 'missing lazy i18n chunk dashboard.zh-CN.*.js')
+  if (!dashboardEnChunk) fail('G3', 'missing lazy i18n chunk dashboard.en.*.js')
+  if (!enCoreChunk) fail('G3', 'missing lazy i18n chunk en.*.js')
+
+  // ---- G4: style.*.css raw, gz9, 0 .db- rules, 0 .pswp rules ----
+  styleFile = assetFiles.find((f) => /^style\..+\.css$/.test(f)) ?? null
+
+  if (!styleFile) {
+    fail('G4', 'assets/style.*.css not found')
+  } else {
+    const styleBuf = fs.readFileSync(path.join(assetsDir, styleFile))
+    const styleStr = styleBuf.toString('utf8')
+    styleRaw = styleBuf.length
+    styleGz9 = gz9Size(styleBuf)
+    dbRuleHits = (styleStr.match(/\.db-[a-zA-Z0-9_-]+/g) ?? []).length
+    pswpRuleHits = (styleStr.match(/\.pswp(?:\b|--|__)/g) ?? []).length
+
+    if (styleRaw > LIMITS.styleCssRaw) {
+      fail('G4', `${styleFile} raw ${styleRaw} B > ${LIMITS.styleCssRaw} B`)
+    }
+    if (styleGz9 > LIMITS.styleCssGz9) {
+      fail('G4', `${styleFile} gz9 ${styleGz9} B > ${LIMITS.styleCssGz9} B`)
+    }
+    if (dbRuleHits > 0) {
+      fail('G4', `${styleFile} contains ${dbRuleHits} .db- Dashboard rules (expected 0)`)
+    }
+    if (pswpRuleHits > 0) {
+      fail('G4', `${styleFile} contains ${pswpRuleHits} .pswp PhotoSwipe rules (expected 0)`)
+    }
+  }
+
+  // ---- G3 modulepreloads, G4 stylesheet preload & G5 __VP_SITE_DATA__ across ALL HTML routes ----
+  const targetSet = new Set(TARGET_HTML_ROUTES)
+  for (const rel of TARGET_HTML_ROUTES) {
+    if (!fs.existsSync(path.join(DIST, rel))) {
+      fail('G5', `missing target HTML route ${rel}`)
+    }
+  }
+
+  const allHtmlRoutes = walkHtml(DIST)
+  htmlFileCount = allHtmlRoutes.length
+  const expectedStyleHref = styleFile ? `/assets/${styleFile}` : null
+  const styleLinkRe = expectedStyleHref
+    ? new RegExp(
+        `<link\\b[^>]*\\brel=["']preload stylesheet["'][^>]*\\bhref=["']${escapeRegExp(expectedStyleHref)}["']`,
+        'i',
+      )
+    : null
+
+  for (const rel of allHtmlRoutes) {
+    const html = fs.readFileSync(path.join(DIST, rel), 'utf8')
+    const preloads = extractModulePreloads(html)
+    const badPreloads = preloads.filter((href) =>
+      FORBIDDEN_MODULEPRELOAD_TOKENS.some((tok) => href.toLowerCase().includes(tok.toLowerCase())),
+    )
+    if (badPreloads.length > 0) {
+      fail('G3', `${rel} modulepreload includes forbidden chunks: ${badPreloads.join(', ')}`)
+    }
+
+    const siteDataBytes = parseSiteDataBytes(html)
+    if (siteDataBytes === null) {
+      if (targetSet.has(rel)) {
+        fail('G5', `${rel} missing window.__VP_SITE_DATA__`)
+      }
+    } else if (siteDataBytes > LIMITS.siteDataBytes) {
+      fail('G5', `${rel} __VP_SITE_DATA__ ${siteDataBytes} B > ${LIMITS.siteDataBytes} B`)
+    }
+
+    if (styleLinkRe && !styleLinkRe.test(html)) {
+      fail('G4', `${rel} missing <link rel="preload stylesheet" href="${expectedStyleHref}">`)
+    }
+
+    if (targetSet.has(rel)) {
+      htmlMetrics[rel] = {
+        modulepreloadCount: preloads.length,
+        modulepreloads: preloads,
+        siteDataBytes,
+      }
+    }
+  }
+} catch (err) {
+  broken(err instanceof Error ? err.message : String(err))
 }
 
 const summary = {
@@ -304,7 +346,7 @@ const summary = {
     dbRuleHits,
     pswpRuleHits,
   },
-  g5: htmlMetrics,
+  g5: { htmlFileCount, routes: htmlMetrics },
   failures,
 }
 
@@ -323,6 +365,7 @@ if (JSON_OUT) {
   console.log(
     `[perf-dist] G4 style=${styleFile ?? 'missing'} raw=${styleRaw} B gz9=${styleGz9} B dbRules=${dbRuleHits} pswpRules=${pswpRuleHits}`,
   )
+  console.log(`[perf-dist] G5 checked ${htmlFileCount} HTML file(s)`)
   for (const [rel, m] of Object.entries(htmlMetrics)) {
     console.log(
       `[perf-dist] G5 ${rel}: siteData=${m.siteDataBytes} B preloads=${m.modulepreloadCount}`,

@@ -25,6 +25,7 @@ const isLecture = computed(() => {
 
 const isOpen = ref(false)
 const isExporting = ref(false)
+const hasToast = ref(false)
 const exportProgressText = ref('')
 const exportBtnRef = ref<HTMLButtonElement | null>(null)
 const dropdownRef = ref<HTMLElement | null>(null)
@@ -45,6 +46,9 @@ watch(
   () => route.path,
   () => {
     isOpen.value = false
+    isExporting.value = false
+    hasToast.value = false
+    exportProgressText.value = ''
   }
 )
 </script>
@@ -108,12 +112,13 @@ watch(
     </button>
 
     <LectureExportMenu
-      v-if="isOpen || isExporting"
+      v-if="isOpen || isExporting || hasToast"
       :is-open="isOpen"
       :wrapper-el="dropdownRef"
       @close="handleClose"
       @update:exporting="isExporting = $event"
       @update:progress-text="exportProgressText = $event"
+      @update:toast-visible="hasToast = $event"
     />
   </div>
 </template>

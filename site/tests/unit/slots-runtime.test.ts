@@ -256,7 +256,7 @@ describe('<LecSlot>', () => {
             impl: 'datasheet',
             load: () => {
               loads.push('datasheet')
-              return Promise.resolve(DS_PANEL)
+              return new Promise<Component>((resolve) => gates.set('datasheet', () => resolve(DS_PANEL)))
             },
           },
         },
@@ -287,12 +287,17 @@ describe('<LecSlot>', () => {
     expect(w.get('[data-slot="SearchPanel"]').attributes('data-slot-impl')).toBe('default')
     expect(w.get('[data-slot="SearchPanel"]').attributes('data-shape')).toBe('default-panel')
 
-    // Live theme switch loads datasheet SearchPanel
+    // Live theme switch keeps previous deferred component visible while datasheet chunk loads, then swaps
     setTheme('datasheet')
     await flushPromises()
     await nextTick()
-    expect(w.get('[data-slot="SearchPanel"]').attributes('data-slot-impl')).toBe('datasheet')
+    expect(w.get('[data-slot="SearchPanel"]').attributes('data-slot-impl')).toBe('default')
     expect(loads).toEqual(['reader', 'datasheet'])
+
+    gates.get('datasheet')?.()
+    await flushPromises()
+    await nextTick()
+    expect(w.get('[data-slot="SearchPanel"]').attributes('data-slot-impl')).toBe('datasheet')
     w.unmount()
   })
 
