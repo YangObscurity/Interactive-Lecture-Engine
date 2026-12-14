@@ -453,20 +453,21 @@ async function load(force = false): Promise<void> {
   loading.value = true
   localeLoadError.value = false
   try {
+    const targetLang = lang.value
     let dashLocaleOk = true
     await Promise.all([
       ensureDashboardCss().catch((err) => {
         console.warn('[dashboard] css load failed:', err)
       }),
-      ensureLocaleLoaded(lang.value).catch((err) => {
-        console.warn('[dashboard] core locale load failed:', lang.value, err)
+      ensureLocaleLoaded(targetLang).catch((err) => {
+        console.warn('[dashboard] core locale load failed:', targetLang, err)
       }),
-      ensureDashboardLocaleLoaded(lang.value).catch((err) => {
+      ensureDashboardLocaleLoaded(targetLang).catch((err) => {
         dashLocaleOk = false
-        console.warn('[dashboard] dashboard locale load failed:', lang.value, err)
+        console.warn('[dashboard] dashboard locale load failed:', targetLang, err)
       }),
     ])
-    if (!dashLocaleOk && !isDashboardLocaleLoaded(lang.value)) {
+    if (!dashLocaleOk && lang.value === targetLang && !isDashboardLocaleLoaded(targetLang)) {
       localeLoadError.value = true
       return
     }
@@ -494,12 +495,13 @@ watch(lang, (nextLang) => {
   void ensureLocaleLoaded(nextLang).catch(() => {})
   void ensureDashboardLocaleLoaded(nextLang)
     .then(() => {
+      if (lang.value !== nextLang) return
       if (localeLoadError.value && isDashboardLocaleLoaded(nextLang)) {
         void load(true)
       }
     })
     .catch(() => {
-      if (!isDashboardLocaleLoaded(nextLang)) {
+      if (lang.value === nextLang && !isDashboardLocaleLoaded(nextLang)) {
         localeLoadError.value = true
       }
     })

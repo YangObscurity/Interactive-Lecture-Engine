@@ -77,10 +77,11 @@ function isAllowlistedLang(lang: string): lang is AllowlistedLang {
   return Object.prototype.hasOwnProperty.call(SHIKI_LANG_LOADERS, lang)
 }
 
+const LANG_RETRY_COOLDOWN_MS = 15_000
 let sharedHighlighterPromise: Promise<HighlighterCore | null> | null = null
 let sharedHighlighter: HighlighterCore | null = null
 const pendingLangLoads = new Map<string, Promise<void>>()
-const failedLangLoads = new Set<string>()
+const langRetryAfter = new Map<string, number>()
 const shikiRevision = ref(0)
 
 const AI_HIGHLIGHT_CLOSE_GRACE_MS = 60_000
@@ -134,6 +135,10 @@ watch(
     if (typeof window === 'undefined') return
     if (open) {
       clearCloseGraceTimer()
+      if (langRetryAfter.size > 0) {
+        langRetryAfter.clear()
+        shikiRevision.value += 1
+      }
     } else {
       scheduleCloseGraceClear()
     }
@@ -167,18 +172,25 @@ async function getOrCreateHighlighter(): Promise<HighlighterCore | null> {
 }
 
 function ensureLanguageLoaded(langKey: AllowlistedLang): void {
-  if (failedLangLoads.has(langKey) || pendingLangLoads.has(langKey)) return
+  if (pendingLangLoads.has(langKey)) return
+  if ((langRetryAfter.get(langKey) ?? 0) > Date.now()) return
   const task = (async () => {
     try {
       const highlighter = await getOrCreateHighlighter()
-      if (!highlighter) return
-      if (highlighter.getLoadedLanguages().includes(langKey)) return
+      if (!highlighter) {
+        langRetryAfter.set(langKey, Date.now() + LANG_RETRY_COOLDOWN_MS)
+        return
+      }
+      if (highlighter.getLoadedLanguages().includes(langKey)) {
+        langRetryAfter.delete(langKey)
+        return
+      }
       const mod = await SHIKI_LANG_LOADERS[langKey]()
       await highlighter.loadLanguage(mod.default)
+      langRetryAfter.delete(langKey)
       shikiRevision.value += 1
     } catch {
-      failedLangLoads.add(langKey)
-      shikiRevision.value += 1
+      langRetryAfter.set(langKey, Date.now() + LANG_RETRY_COOLDOWN_MS)
     } finally {
       pendingLangLoads.delete(langKey)
     }
@@ -206,9 +218,9 @@ function renderCodeHighlight(code: string, rawLang: string): string {
   }
 
   const loadedLangs = sharedHighlighter.getLoadedLanguages()
-  if (isAllowlistedLang(langKey) && !loadedLangs.includes(langKey) && !failedLangLoads.has(langKey)) {
+  if (isAllowlistedLang(langKey) && !loadedLangs.includes(langKey)) {
     ensureLanguageLoaded(langKey)
-    // the grammar is still loading: do not cache plain fallback
+    // the grammar is loading or awaiting retry cooldown: do not cache plain fallback
     return `<pre class="shiki-fallback"><code>${escapeHtml(code)}</code></pre>`
   }
 
