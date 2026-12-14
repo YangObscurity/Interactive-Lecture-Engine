@@ -294,25 +294,11 @@ html.reading-mode .reading-mode-nav-btn .rm-text {
      同日改外观：原先只有一条 1px 极淡点线 var(--vp-c-divider)，白底上几乎看不见。） */
 .vp-doc .cite {
   display: inline;
-  padding: 0 3px;
-  border-radius: 4px;
-  background: var(--vp-c-default-soft);
-  color: var(--vp-c-text-2);
-  /* 尺寸可一行微调：0.72em(11.5px) → 0.60em(9.6px)，按用户 2026-10-07「缩小两个字号」 */
-  font-size: var(--lec-cite-size, 0.6em);
-  line-height: 1.5;
   cursor: pointer;
   text-decoration: none;
   /* 行尾换行时胶囊两半各自成套，不会出现"半个圆角" */
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
-  transition:
-    background-color var(--lec-dur-fast) var(--lec-ease-out),
-    color var(--lec-dur-fast) var(--lec-ease-out);
-}
-.vp-doc .cite:hover {
-  background: var(--lec-accent-tint);
-  color: var(--lec-accent);
 }
 .vp-doc h2.cite-flash {
   animation: cite-flash 1.1s ease-out;
