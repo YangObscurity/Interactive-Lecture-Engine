@@ -1,14 +1,17 @@
 /**
  * Guard: `.vp-doc .cite` renders a full 4-sided bordered badge in `styles/base.css` (spec §09), and `.portal-card`
  * renders a full 4-sided card border in `custom.css`. Neither may have its bottom border stripped by legacy global link
- * reset rules (`border-bottom: none !important`), and `.vp-doc a:where(...)` must exclude both `:not(.cite)` and
- * `:not(.portal-card)`.
+ * reset rules (`border-bottom: none !important`, `border: none`, `border: 0`, etc.), and `.vp-doc a:where(...)` must
+ * exclude both `:not(.cite)` and `:not(.portal-card)`.
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const themeRoot = path.resolve(__dirname, '../../docs/.vitepress/theme')
+
+const STRIPS_BOTTOM_BORDER =
+  /^(?:border(?:-bottom)?\s*:\s*(?:none|0(?:px|em|rem)?)|border-bottom-style\s*:\s*(?:none|hidden)|border-bottom-width\s*:\s*0(?:px|em|rem)?)(?:\s*!important)?$/i
 
 function stripCssComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, '')
@@ -48,19 +51,28 @@ function extractLeafRules(css: string): Array<{ selectors: string[]; body: strin
 }
 
 describe('cite and portal-card 4-sided border contract', () => {
-  it('defines a 4-sided border on .vp-doc .cite in styles/base.css', () => {
-    const baseCss = stripCssComments(fs.readFileSync(path.join(themeRoot, 'styles/base.css'), 'utf8'))
-    const rules = extractLeafRules(baseCss)
-    const citeRule = rules.find((r) => r.selectors.includes('.vp-doc .cite'))
+  it('defines 4-sided borders on .vp-doc .cite in styles/base.css and .portal-card in custom.css', () => {
+    const baseRules = extractLeafRules(fs.readFileSync(path.join(themeRoot, 'styles/base.css'), 'utf8'))
+    const citeRule = baseRules.find((r) => r.selectors.includes('.vp-doc .cite'))
     expect(citeRule).toBeDefined()
     expect(citeRule!.body).toMatch(/\bborder\s*:[^;]*--lec-line-hair[^;]*--lec-accent/)
+
+    const customRules = extractLeafRules(fs.readFileSync(path.join(themeRoot, 'custom.css'), 'utf8'))
+    const portalRule = customRules.find((r) => r.selectors.includes('.portal-card'))
+    expect(portalRule).toBeDefined()
+    expect(portalRule!.body).toMatch(/\bborder\s*:[^;]*solid/)
   })
 
   it('never strips border-bottom on .cite or .portal-card in custom.css', () => {
     const customCss = fs.readFileSync(path.join(themeRoot, 'custom.css'), 'utf8')
     const rules = extractLeafRules(customCss)
 
-    const borderStrippingRules = rules.filter((r) => /\bborder-bottom\s*:\s*none\b/i.test(r.body))
+    const borderStrippingRules = rules.filter((r) =>
+      r.body
+        .split(';')
+        .map((d) => d.trim())
+        .some((d) => STRIPS_BOTTOM_BORDER.test(d)),
+    )
     for (const rule of borderStrippingRules) {
       for (const sel of rule.selectors) {
         expect(sel, `selector "${sel}" must not strip .cite border-bottom`).not.toMatch(
