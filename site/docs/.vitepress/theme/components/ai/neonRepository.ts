@@ -513,7 +513,6 @@ export class NeonRepository {
         // 忽略本地存储清理异常
       }
     }
-    removed += this.storage.clearMemoryFallback()
     return removed
   }
 

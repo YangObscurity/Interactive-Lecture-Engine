@@ -531,6 +531,24 @@ describe('neonRepository LocalStorageAdapter memoryFallback discipline', () => {
     )
     expect(await inflightStale).toEqual([])
     expect(localStorage.getItem('test_neon_sessions_g01-l03')).toBeNull()
+
+    // Under QuotaExceededError, clearLocalCache() evicts AI memoryFallback keys via remove() without touching progress keys
+    const quotaSpy2 = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Response(init?.method === 'POST' && typeof init?.body === 'string' ? init.body : '[]', { status: 200 }),
+      ),
+    )
+    await repo.appendMessage({ id: 'm-fb', session_id: 'fb-sess', role: 'user', content: 'fallback-only' })
+    expect(repo.memoryStats().entries).toBe(1)
+    repo.clearLocalCache()
+    quotaSpy2.mockRestore()
+    expect(repo.memoryStats().entries).toBe(0)
+    expect(await repo.getMessages('fb-sess')).toEqual([])
+    expect(localStorage.getItem('test_neon_progress_all_map')).toContain('completed')
   })
 })
 

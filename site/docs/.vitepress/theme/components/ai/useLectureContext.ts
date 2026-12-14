@@ -86,6 +86,8 @@ function acquireListeners(): void {
     updateActiveSection()
     window.addEventListener('scroll', handleScrollDebounced, { passive: true })
     document.addEventListener('selectionchange', handleSelectionChange)
+  } else if (!sharedCurrentSection.value) {
+    updateActiveSection()
   }
 }
 
