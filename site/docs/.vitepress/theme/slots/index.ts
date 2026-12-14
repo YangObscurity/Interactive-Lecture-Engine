@@ -3,11 +3,17 @@
  *
  *   import { LecSlot } from '../slots'
  */
+import * as lectureTheme from 'virtual:lecture-theme'
 import { SLOT_COMPONENTS, SLOT_DEFAULT_THEME, SLOT_STATIC } from 'virtual:lecture-components'
 import { createLecSlot } from './LecSlot.ts'
 import { createSlotRuntime } from './runtime.ts'
 
-export const slotRuntime = createSlotRuntime({ defaultTheme: SLOT_DEFAULT_THEME, table: SLOT_COMPONENTS, staticImpls: SLOT_STATIC })
+export const slotRuntime = createSlotRuntime({
+  defaultTheme: SLOT_DEFAULT_THEME,
+  table: SLOT_COMPONENTS,
+  staticImpls: SLOT_STATIC,
+  themeFontUrls: lectureTheme.THEME_FONT_URLS,
+})
 export const LecSlot = createLecSlot(slotRuntime)
 export { SLOT_NAMES, SLOT_CONTRACT_VERSION } from './registry.ts'
 export type {

@@ -2,28 +2,81 @@
  * i18n/index.ts - message dictionaries, `translate`, language helpers (plan_v2_p2d_i18n.md 3.2 / 3.3).
  *
  * Layers:
- *   zh-CN.ts  key source of truth (`as const`)      en.ts  `Record<MessageKey, string>` (compile-time parity)
- *   index.ts  translate / currentLang / pickLocalized   useT.ts  Vue composable bound to `useData().lang`
+ *   zh-CN.ts             core key source of truth (`as const`)
+ *   en.ts                `CoreMessages` (`Record<CoreMessageKey, string>`), lazy on client
+ *   dashboard.zh-CN.ts   dashboard `dsh.*` key source of truth (`as const`), lazy on client
+ *   dashboard.en.ts      `DashboardMessages` (`Record<DashboardMessageKey, string>`), lazy on client
+ *   loader.ts            on-demand dynamic loaders (`ensureLocaleLoaded`, `ensureDashboardLocaleLoaded`)
+ *   index.ts             translate / registerMessages / currentLang / pickLocalized
+ *   useT.ts              Vue composable bound to `useData().lang` and reactive `dictVersion`
  *
  * RESERVED PREFIX `theme.`: theme vocabulary (labels that change with the active theme pack) will live
  * under `theme.*` once the first consumer (P4 map skins) lands. Do not add `theme.*` keys before that:
  * loading/validating per-theme strings also has an SSR vs client hydration problem that is solved
  * together with the first real user (plan section 2).
  */
-import { en } from './en.ts'
+import { ref } from 'vue'
+import type { dashboardZhCN } from './dashboard.zh-CN.ts'
 import { zhCN } from './zh-CN.ts'
 import { DEFAULT_ROOT_LANG, isLangCode, LANG_CODES, localeKeyOf, type LangCode } from './langs.ts'
+import { registerSyncDictionaries } from './syncInit.ts'
 
 export { DEFAULT_ROOT_LANG, isLangCode, LANG_CODES, localeKeyOf }
 export type { LangCode }
 
-/** Every message key (zh-CN is the source of truth). */
-export type MessageKey = keyof typeof zhCN
-/** A complete dictionary. en.ts is typed with it, so a missing or extra key is a type error. */
+/** Core UI message keys (zh-CN is the source of truth). */
+export type CoreMessageKey = keyof typeof zhCN
+/** Dashboard v3 (`dsh.*`) message keys (dashboard.zh-CN is the source of truth). */
+export type DashboardMessageKey = keyof typeof dashboardZhCN
+/** Every message key across core UI and Dashboard v3. */
+export type MessageKey = CoreMessageKey | DashboardMessageKey
+
+/** Complete core dictionary (`en.ts` is typed with this). */
+export type CoreMessages = Record<CoreMessageKey, string>
+/** Complete dashboard dictionary (`dashboard.en.ts` is typed with this). */
+export type DashboardMessages = Record<DashboardMessageKey, string>
+/** Combined dictionary covering both core and dashboard keys. */
 export type Messages = Record<MessageKey, string>
 export type MessageParams = Record<string, string | number>
 
-export const DICTIONARIES: Record<LangCode, Messages> = { 'zh-CN': zhCN, en }
+/** Reactive version counter incremented whenever `registerMessages` adds or updates keys. */
+export const dictVersion = ref(0)
+
+export const DICTIONARIES: Record<LangCode, Record<string, string>> = {
+  'zh-CN': { ...zhCN },
+  // Endonyms, language labels, and cross-locale LangHint strings used on zh-CN pages before `en.ts` lazy-loads
+  en: {
+    'lang.name': 'English',
+    'lang.label.zhCN': 'Chinese',
+    'lang.label.en': 'English',
+    'langHint.available': 'This lecture is available in English.',
+    'langHint.read': 'Read in English',
+    'langHint.untranslated': 'This lecture has not been translated into {lang} yet. You are reading the {root} original.',
+    'langHint.back': 'Back to the {lang} course page',
+    'langHint.continue': 'Continue in {root}',
+  },
+}
+
+/**
+ * Register (merge) a partial message dictionary for `lang` at runtime and bump `dictVersion`
+ * so active `useT()` consumers re-render.
+ */
+export function registerMessages(lang: LangCode, partial: Partial<Record<string, string>>): void {
+  const target = DICTIONARIES[lang]
+  let changed = false
+  for (const [k, v] of Object.entries(partial)) {
+    if (typeof v === 'string') {
+      if (target[k] !== v) changed = true
+      target[k] = v
+    }
+  }
+  if (changed) dictVersion.value++
+}
+
+// Synchronous preload for SSR, Vitest, and plain Node scripts.
+// In Vite client builds, `config.mts` redirects `./syncInit.ts` to `./syncInit.client.ts` (a no-op),
+// eliminating static import edges so `en.ts` and `dashboard.*.ts` emit as lazy chunks via `i18n/loader.ts`.
+registerSyncDictionaries(registerMessages)
 
 /** Key shape enforced by the unit tests: flat, dotted, lower camelCase segments. */
 export const MESSAGE_KEY_RE = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/
@@ -92,7 +145,7 @@ function interpolate(template: string, params?: MessageParams): string {
 export function translate(lang: LangCode, key: MessageKey, params?: MessageParams, root: LangCode = rootLang): string {
   const chain: LangCode[] = [lang, root, 'zh-CN']
   for (const l of chain) {
-    const hit = (DICTIONARIES[l] as Partial<Record<string, string>> | undefined)?.[key]
+    const hit = DICTIONARIES[l]?.[key]
     if (hit !== undefined) {
       if (l !== lang) warnOnce(lang, key)
       return interpolate(hit, params)

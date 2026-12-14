@@ -22,6 +22,7 @@ import {
 import { buildSearchArtifacts, SearchBudgetError, writeSearchArtifacts } from '../../docs/.vitepress/search/indexBuilder.ts'
 import { extractSearchablePage } from '../../docs/.vitepress/search/markdown.ts'
 import { configureAccess, getAccess, invalidateAccess } from '../../docs/.vitepress/theme/access/store.ts'
+import { reclamationManager } from '../../docs/.vitepress/theme/core/reclamation.ts'
 import { LectureSearchEngine, buildSnippet, splitHighlightParts, type LocaleIndexState } from '../../docs/.vitepress/theme/search/engine.ts'
 
 const tmpDirs: string[] = []
@@ -1062,5 +1063,195 @@ describe('client LectureSearchEngine: instant title results, progress, scope and
     } finally {
       configureAccess({ siteData: { value: {} }, withBase: (p) => p })
     }
+  })
+
+  it('aborts in-flight pumpShards cleanly on close without poisoning failedShardKeys and requeues pending shards', async () => {
+    const titles: TitleIndexFile = {
+      v: 1,
+      locale: 'root',
+      groups: [{ id: 'G01', dir: 'g01', title: '电子基础', catSlot: 1 }],
+      pages: [[0, 1, 'G01-L01', '/g01/L01', '第1讲 · 分压电阻', []]],
+    }
+    const g01ShardRaw = Buffer.from(
+      JSON.stringify({ v: 1, shardId: 'g01', groupId: 'G01', pages: ['/g01/L01'], sections: [[0, 's1', ['分压电路'], '中断恢复后可检索正文']] }),
+      'utf8',
+    )
+    const g01Shard = zlib.deflateRawSync(g01ShardRaw, { level: 9 })
+    const manifest: SearchManifestFile = {
+      v: 1,
+      locale: 'root',
+      titleFile: 'titles.json',
+      titleBytes: 10,
+      totalShardBytes: g01Shard.byteLength,
+      totalRawShardBytes: g01ShardRaw.byteLength,
+      shards: [{ shardId: 'g01', groupId: 'G01', url: 'shards/g01.sz', bytes: g01Shard.byteLength, rawBytes: g01ShardRaw.byteLength, pageCount: 1 }],
+    }
+
+    let shardGate!: () => void
+    const firstShardStarted = new Promise<void>((r) => {
+      shardGate = r
+    })
+    let shardFetches = 0
+    let abortedSignals = 0
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/search/root/titles.json')) return new Response(JSON.stringify(titles), { status: 200 })
+      if (url.endsWith('/search/root/manifest.json')) return new Response(JSON.stringify(manifest), { status: 200 })
+      if (url.endsWith('/shards/g01.sz')) {
+        shardFetches += 1
+        if (shardFetches === 1) {
+          shardGate()
+          return await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              abortedSignals += 1
+              const err = new Error('Aborted')
+              err.name = 'AbortError'
+              reject(err)
+            })
+          })
+        }
+        return new Response(new Uint8Array(g01Shard), { status: 200 })
+      }
+      return new Response('not found', { status: 404 })
+    }
+
+    const engine = new LectureSearchEngine({
+      base: '/',
+      localeKeys: ['en'],
+      siteData: () => ({}),
+      statusOf: () => 'not_started',
+      labels: {
+        lectureNo: (n) => `第${n}讲`,
+        groupCount: (n) => `${n} 条`,
+        groupSite: '概览',
+        loadingBar: (l, t) => `${l}/${t}`,
+        loadingIdle: (l, t) => `${l}/${t}`,
+        statusLabel: (s) => s,
+      },
+      fetchFn,
+      registerPool: false,
+    })
+
+    engine.setSearchOpen(true)
+    await engine.ensureLoaded('root', null)
+    await firstShardStarted
+    engine.setSearchOpen(false) // closeSearch aborts in-flight shard
+
+    const st = (engine as unknown as { states: Map<string, LocaleIndexState> }).states.get('root')!
+    expect(abortedSignals).toBe(1)
+    expect(st.failedShardKeys.size).toBe(0)
+    expect(st.loadedShardKeys.size).toBe(0)
+    expect(st.pendingShards.map((p) => p.key)).toEqual(['public:g01'])
+
+    // Re-opening finishes the requeued shard cleanly
+    engine.setSearchOpen(true)
+    await engine.ensureLoaded('root', null, { forceRetry: true })
+    await vi.waitFor(() => expect(engine.getLoadState('root', true).phase).toBe('ready'), { timeout: 5_000, interval: 5 })
+    expect(engine.query('root', '分压电路 中断恢复后可检索正文', 'all', null).totalHits).toBe(1)
+    engine.destroy()
+  })
+
+  it('bounds sectionsByShard via ReclaimablePool, evicts inactive locales on switch, and keeps titleDocs pinned', async () => {
+    let nowMs = 1_000
+    const rootTitles: TitleIndexFile = {
+      v: 1,
+      locale: 'root',
+      groups: [{ id: 'G01', dir: 'g01', title: '基础', catSlot: 1 }],
+      pages: [[0, 1, 'G01-L01', '/g01/L01', '第1讲 · 根语言标题', []]],
+    }
+    const enTitles: TitleIndexFile = {
+      v: 1,
+      locale: 'en',
+      groups: [{ id: 'G01', dir: 'g01', title: 'Basics', catSlot: 1 }],
+      pages: [[0, 1, 'G01-L01', '/en/g01/L01', 'Lecture 1 · English Title', []]],
+    }
+    const mkShard = (shardId: string, page: string, text: string) => {
+      const raw = Buffer.from(JSON.stringify({ v: 1, shardId, groupId: 'G01', pages: [page], sections: [[0, 's1', ['Section'], text]] }), 'utf8')
+      return { raw, gz: zlib.deflateRawSync(raw, { level: 9 }) }
+    }
+    const s1 = mkShard('g01', '/g01/L01', 'root body alpha')
+    const sEn = mkShard('g01', '/en/g01/L01', 'english body beta')
+
+    const fetchFn: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url.endsWith('/search/root/titles.json')) return new Response(JSON.stringify(rootTitles), { status: 200 })
+      if (url.endsWith('/search/root/manifest.json')) {
+        return new Response(
+          JSON.stringify({
+            v: 1,
+            locale: 'root',
+            titleFile: 'titles.json',
+            titleBytes: 10,
+            totalShardBytes: s1.gz.byteLength,
+            totalRawShardBytes: s1.raw.byteLength,
+            shards: [{ shardId: 'g01', groupId: 'G01', url: 'shards/g01.sz', bytes: s1.gz.byteLength, rawBytes: s1.raw.byteLength, pageCount: 1 }],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/search/root/shards/g01.sz')) return new Response(new Uint8Array(s1.gz), { status: 200 })
+      if (url.endsWith('/search/en/titles.json')) return new Response(JSON.stringify(enTitles), { status: 200 })
+      if (url.endsWith('/search/en/manifest.json')) {
+        return new Response(
+          JSON.stringify({
+            v: 1,
+            locale: 'en',
+            titleFile: 'titles.json',
+            titleBytes: 10,
+            totalShardBytes: sEn.gz.byteLength,
+            totalRawShardBytes: sEn.raw.byteLength,
+            shards: [{ shardId: 'g01', groupId: 'G01', url: 'shards/g01.sz', bytes: sEn.gz.byteLength, rawBytes: sEn.raw.byteLength, pageCount: 1 }],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/search/en/shards/g01.sz')) return new Response(new Uint8Array(sEn.gz), { status: 200 })
+      return new Response('not found', { status: 404 })
+    }
+
+    const engine = new LectureSearchEngine({
+      base: '/',
+      localeKeys: ['en'],
+      siteData: () => ({}),
+      statusOf: () => 'not_started',
+      labels: {
+        lectureNo: (n) => `L${n}`,
+        groupCount: (n) => `${n}`,
+        groupSite: 'Site',
+        loadingBar: (l, t) => `${l}/${t}`,
+        loadingIdle: (l, t) => `${l}/${t}`,
+        statusLabel: (s) => s,
+      },
+      fetchFn,
+      now: () => nowMs,
+      shardPoolIdleTtlMs: 120_000,
+    })
+
+    await engine.ensureLoaded('root', null)
+    await vi.waitFor(() => expect(engine.getLoadState('root', true).phase).toBe('ready'), { timeout: 5_000, interval: 5 })
+    expect(reclamationManager.describe().pools['search.shards'].entries).toBe(1)
+
+    // Switch locale to 'en' -> root body shard is evicted immediately, root titleDocs remain pinned
+    await engine.ensureLoaded('en', null)
+    await vi.waitFor(() => expect(engine.getLoadState('en', true).phase).toBe('ready'), { timeout: 5_000, interval: 5 })
+    const rootState = (engine as unknown as { states: Map<string, LocaleIndexState> }).states.get('root')!
+    expect(rootState.sectionsByShard.size).toBe(0)
+    expect(rootState.titleDocs).toHaveLength(1)
+    expect(reclamationManager.describe().pools['search.shards'].evictions).toBeGreaterThanOrEqual(1)
+
+    // Advance past 120s TTL and run trim('idle') -> evicts active locale body shards while keeping titleDocs pinned
+    nowMs += 120_000
+    expect(reclamationManager.trim('idle')).toBeGreaterThanOrEqual(1)
+    expect(reclamationManager.describe().pools['search.shards'].entries).toBe(0)
+    expect(engine.query('en', 'English Title', 'all', null).totalHits).toBe(1)
+
+    // Reload root shards then verify trim('access') clears loadedShardKeys and queues re-fetch cleanly
+    await engine.ensureLoaded('root', null)
+    await vi.waitFor(() => expect(engine.getLoadState('root', true).phase).toBe('ready'), { timeout: 5_000, interval: 5 })
+    expect(rootState.loadedShardKeys.size).toBeGreaterThanOrEqual(1)
+    expect(reclamationManager.trim('access')).toBeGreaterThanOrEqual(1)
+    expect(rootState.loadedShardKeys.size).toBe(0)
+    expect(rootState.evictedShardsByKey.size).toBeGreaterThanOrEqual(1)
+    engine.destroy()
   })
 })

@@ -8,6 +8,7 @@
 import { inflateTitleHeadings, stripLectureTitlePrefix, type SearchManifestFile, type ShardMeta, type ShardPayload, type TitleIndexFile, type TitleIndexGroup } from '../../search/format.ts'
 import { tierBasePath } from '../../access/tiers.ts'
 import { lectureAccessOf, getAccess, invalidateAccess, accessVersion, currentAccess } from '../access/store.ts'
+import { ReclaimablePool, reclamationManager, type EvictReason, type ReclaimableAdapter, type TrimMode } from '../core/reclamation.ts'
 import { parseLecture } from '../core/route.ts'
 import type { ProgressStatus } from '../progress/types.ts'
 import type { SearchGroupSectionView, SearchHighlightPart, SearchHitView, SearchLoadState } from '../slots/registry.ts'
@@ -24,6 +25,7 @@ export interface ClientTitleDoc {
   fullTitle: string
   displayTitle: string
   searchLower: string
+  docMetaLower: string
   aliases: string[]
   aliasesLower: string[]
   conceptGroups: string[]
@@ -47,6 +49,7 @@ export interface ClientBodySection {
   displayTitle: string
   anchor: string
   crumb: string
+  crumbLower: string
   text: string
   textLower: string
 }
@@ -82,6 +85,9 @@ export interface LocaleIndexState {
   titleDocs: ClientTitleDoc[]
   sectionsByShard: Map<string, ClientBodySection[]>
   pendingShards: ShardQueueItem[]
+  allShardsByKey: Map<string, ShardQueueItem>
+  evictedShardsByKey: Map<string, { item: ShardQueueItem; reason: EvictReason }>
+  inFlightItems: Map<string, ShardQueueItem>
   failedShardsByKey: Map<string, ShardQueueItem>
   loadedShardKeys: Set<string>
   failedShardKeys: Set<string>
@@ -90,6 +96,9 @@ export interface LocaleIndexState {
   shardBytesByKey: Map<string, number>
   totalShardBytes: number
   shardsPumpPromise: Promise<void> | null
+  pumpAbortController: AbortController | null
+  pumpEpoch: number
+  abortEpoch: number
 }
 
 const REGEX_ESC_RE = /[.*+?^${}()|[\]\\]/g
@@ -153,18 +162,33 @@ async function decompressDeflateRaw(buf: Uint8Array): Promise<string> {
   return await new Response(stream).text()
 }
 
+function createAbortError(): Error {
+  if (typeof DOMException !== 'undefined') return new DOMException('Aborted', 'AbortError')
+  const err = new Error('Aborted')
+  err.name = 'AbortError'
+  return err
+}
+
+function isAbortError(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError')
+}
+
 export async function fetchCompressedShard(
   url: string,
   credentials: RequestCredentials,
   fetchFn: typeof fetch,
   onProgress: (bytesReceived: number) => void,
   cache: RequestCache = 'default',
+  signal?: AbortSignal,
 ): Promise<ShardPayload | null> {
+  if (signal?.aborted) throw createAbortError()
   const res = await fetchFn(url, {
     credentials,
     redirect: 'manual',
     cache,
+    signal,
   })
+  if (signal?.aborted) throw createAbortError()
   if (res.status !== 200) return null
 
   let rawBytes: Uint8Array
@@ -173,7 +197,15 @@ export async function fetchCompressedShard(
     const chunks: Uint8Array[] = []
     let received = 0
     for (;;) {
+      if (signal?.aborted) {
+        void reader.cancel().catch(() => {})
+        throw createAbortError()
+      }
       const { done, value } = await reader.read()
+      if (signal?.aborted) {
+        void reader.cancel().catch(() => {})
+        throw createAbortError()
+      }
       if (done) break
       if (value) {
         chunks.push(value)
@@ -189,6 +221,7 @@ export async function fetchCompressedShard(
     }
   } else {
     const ab = await res.arrayBuffer()
+    if (signal?.aborted) throw createAbortError()
     rawBytes = new Uint8Array(ab)
     onProgress(rawBytes.byteLength)
   }
@@ -200,6 +233,7 @@ export async function fetchCompressedShard(
   }
 
   const text = await decompressDeflateRaw(rawBytes)
+  if (signal?.aborted) throw createAbortError()
   return JSON.parse(text) as ShardPayload
 }
 
@@ -228,6 +262,39 @@ export interface SearchEngineOptions {
   }
   fetchFn?: typeof fetch
   onStateChange?: () => void
+  shardPoolMaxEntries?: number
+  shardPoolMaxBytes?: number
+  shardPoolIdleTtlMs?: number
+  registerPool?: boolean
+  now?: () => number
+}
+
+interface ShardPoolEntry {
+  locale: string
+  shardKey: string
+  sections: ClientBodySection[]
+}
+
+const DEFAULT_SHARD_POOL_ENTRIES = 24
+const DEFAULT_SHARD_POOL_BYTES = 4 * 1024 * 1024
+const DEFAULT_SHARD_IDLE_TTL_MS = 120_000
+
+function estimateShardBytes(entry: ShardPoolEntry): number {
+  let bytes = 0
+  for (const s of entry.sections) {
+    bytes +=
+      256 +
+      (s.text.length +
+        s.textLower.length +
+        s.crumb.length +
+        s.crumbLower.length +
+        s.displayTitle.length +
+        s.url.length +
+        s.anchor.length +
+        s.groupTitle.length) *
+        2
+  }
+  return bytes
 }
 
 interface CandidateMatch {
@@ -248,10 +315,132 @@ export class LectureSearchEngine {
   private readonly states = new Map<string, LocaleIndexState>()
   private readonly opts: SearchEngineOptions
   private readonly fetchImpl: typeof fetch
+  private readonly shardPool: ReclaimablePool<string, ShardPoolEntry>
+  private unregisterPool: (() => void) | null = null
+  private activeLocale: string | null = null
+  private searchOpen = false
 
   constructor(opts: SearchEngineOptions) {
     this.opts = opts
     this.fetchImpl = opts.fetchFn ?? fetch.bind(globalThis)
+    this.shardPool = new ReclaimablePool<string, ShardPoolEntry>({
+      id: 'search.shards',
+      maxEntries: opts.shardPoolMaxEntries ?? DEFAULT_SHARD_POOL_ENTRIES,
+      maxBytes: opts.shardPoolMaxBytes ?? DEFAULT_SHARD_POOL_BYTES,
+      idleTtlMs: opts.shardPoolIdleTtlMs ?? DEFAULT_SHARD_IDLE_TTL_MS,
+      sizeOf: estimateShardBytes,
+      now: opts.now,
+      onEvict: (_poolKey, entry, reason) => {
+        const st = this.states.get(entry.locale)
+        if (!st) return
+        st.sectionsByShard.delete(entry.shardKey)
+        st.loadedShardKeys.delete(entry.shardKey)
+        st.finishedBytes.delete(entry.shardKey)
+        const item = st.allShardsByKey.get(entry.shardKey)
+        if (item && !this.isStaleShard(st, item)) {
+          st.evictedShardsByKey.set(entry.shardKey, { item, reason })
+        }
+      },
+    })
+    this.shardPool.setAccessEpoch(accessVersion())
+
+    if (opts.registerPool !== false) {
+      const adapter: ReclaimableAdapter = {
+        id: 'search.shards',
+        stats: () => this.shardPool.stats(),
+        trim: (mode: TrimMode): number => {
+          if (mode === 'all' || mode === 'access') {
+            return this.shardPool.clear(mode === 'access' ? 'access' : 'trim')
+          }
+          if (mode === 'idle') {
+            let evicted = this.shardPool.pruneExpired()
+            if (!this.searchOpen) {
+              evicted += this.shardPool.clear('trim')
+            } else if (this.activeLocale !== null) {
+              evicted += this.evictInactiveLocales(this.activeLocale)
+            }
+            return evicted
+          }
+          let evicted = this.shardPool.pruneExpired()
+          if (this.activeLocale !== null) {
+            evicted += this.evictInactiveLocales(this.activeLocale)
+          }
+          evicted += this.shardPool.trimTo(Math.max(4, Math.floor(this.shardPool.maxEntries / 2)), 'trim')
+          return evicted
+        },
+        onAccessChange: (nextEpoch: number) => {
+          this.shardPool.setAccessEpoch(nextEpoch)
+          for (const st of this.states.values()) {
+            const knownTiers = new Set([...st.tierTitlesLoaded, ...st.tierManifestsLoaded, ...st.failedTierIds])
+            for (const tierId of knownTiers) {
+              this.evictTierData(st, tierId)
+            }
+          }
+        },
+      }
+      this.unregisterPool = reclamationManager.register(adapter)
+    }
+  }
+
+  private poolKeyOf(locale: string, shardKey: string): string {
+    return `${locale}::${shardKey}`
+  }
+
+  private evictInactiveLocales(keepLocale: string): number {
+    const toEvict: string[] = []
+    for (const [k, entry] of this.shardPool.entries()) {
+      if (entry.locale !== keepLocale) toEvict.push(k)
+    }
+    let count = 0
+    for (const k of toEvict) {
+      if (this.shardPool.evict(k, 'route')) count += 1
+    }
+    return count
+  }
+
+  private setActiveLocale(locale: string): void {
+    if (this.activeLocale !== null && this.activeLocale !== locale) {
+      this.evictInactiveLocales(locale)
+    }
+    this.activeLocale = locale
+  }
+
+  setSearchOpen(open: boolean): void {
+    this.searchOpen = open
+    if (!open) {
+      this.abortShards()
+    }
+  }
+
+  abortShards(locale?: string): void {
+    const targets = locale ? [this.states.get(locale)].filter((s): s is LocaleIndexState => Boolean(s)) : [...this.states.values()]
+    for (const st of targets) {
+      st.abortEpoch += 1
+      st.pumpEpoch += 1
+      if (st.pumpAbortController) {
+        st.pumpAbortController.abort()
+        st.pumpAbortController = null
+      }
+      for (const item of st.inFlightItems.values()) {
+        if (
+          !this.isStaleShard(st, item) &&
+          !st.loadedShardKeys.has(item.key) &&
+          !st.pendingShards.some((p) => p.key === item.key)
+        ) {
+          st.pendingShards.push(item)
+        }
+      }
+      st.inFlightItems.clear()
+      st.inFlightBytes.clear()
+      st.shardsPumpPromise = null
+    }
+    if (targets.length > 0) this.opts.onStateChange?.()
+  }
+
+  destroy(): void {
+    this.abortShards()
+    this.unregisterPool?.()
+    this.unregisterPool = null
   }
 
   private getOrCreateState(locale: string): LocaleIndexState {
@@ -277,6 +466,9 @@ export class LectureSearchEngine {
         titleDocs: [],
         sectionsByShard: new Map(),
         pendingShards: [],
+        allShardsByKey: new Map(),
+        evictedShardsByKey: new Map(),
+        inFlightItems: new Map(),
         failedShardsByKey: new Map(),
         loadedShardKeys: new Set(),
         failedShardKeys: new Set(),
@@ -285,6 +477,9 @@ export class LectureSearchEngine {
         shardBytesByKey: new Map(),
         totalShardBytes: 0,
         shardsPumpPromise: null,
+        pumpAbortController: null,
+        pumpEpoch: 0,
+        abortEpoch: 0,
       }
       this.states.set(locale, st)
     }
@@ -324,10 +519,11 @@ export class LectureSearchEngine {
         }
       })
 
+      const groupTitle = this.resolveGroupTitle(grp)
       const doc: ClientTitleDoc = {
         tierId,
         groupId: grp.id,
-        groupTitle: this.resolveGroupTitle(grp),
+        groupTitle,
         catSlot: grp.catSlot,
         lectureId,
         lectureNo,
@@ -336,6 +532,7 @@ export class LectureSearchEngine {
         fullTitle,
         displayTitle,
         searchLower: `${code} ${grp.id} ${grp.title} ${fullTitle}`.toLowerCase(),
+        docMetaLower: `${displayTitle} ${fullTitle} ${grp.id} ${groupTitle} ${code}`.toLowerCase(),
         aliases,
         aliasesLower,
         conceptGroups,
@@ -367,7 +564,7 @@ export class LectureSearchEngine {
       const key = `${bucketKey}:${shard.shardId}`
       if (st.loadedShardKeys.has(key) || st.failedShardKeys.has(key)) continue
       if (st.pendingShards.some((p) => p.key === key)) continue
-      st.pendingShards.push({
+      const item: ShardQueueItem = {
         key,
         tierId,
         tierEpoch,
@@ -376,7 +573,10 @@ export class LectureSearchEngine {
         url: `${urlPrefix}/${shard.url}`.replace(/\/{2,}/g, '/'),
         credentials,
         cache,
-      })
+      }
+      st.allShardsByKey.set(key, item)
+      st.evictedShardsByKey.delete(key)
+      st.pendingShards.push(item)
       st.shardBytesByKey.set(key, shard.bytes)
       st.totalShardBytes += shard.bytes
     }
@@ -404,6 +604,10 @@ export class LectureSearchEngine {
       if (!key.startsWith(prefix)) continue
       st.totalShardBytes = Math.max(0, st.totalShardBytes - bytes)
       st.shardBytesByKey.delete(key)
+      st.allShardsByKey.delete(key)
+      st.evictedShardsByKey.delete(key)
+      st.inFlightItems.delete(key)
+      this.shardPool.evict(this.poolKeyOf(st.locale, key), 'access')
       st.sectionsByShard.delete(key)
       st.loadedShardKeys.delete(key)
       st.failedShardKeys.delete(key)
@@ -586,11 +790,42 @@ export class LectureSearchEngine {
     await st.manifestLoading
   }
 
-  async ensureLoaded(locale: string, preferGroupId: string | null, opts?: { forceRetry?: boolean }): Promise<void> {
+  private requeueEvictedShards(st: LocaleIndexState, preferGroupId: string | null, forceRetry: boolean): void {
+    if (st.evictedShardsByKey.size === 0 || st.shardsPumpPromise) return
+    for (const [key, entry] of [...st.evictedShardsByKey.entries()]) {
+      const { item, reason } = entry
+      if (this.isStaleShard(st, item)) {
+        st.evictedShardsByKey.delete(key)
+        continue
+      }
+      const isCapacityEviction = reason === 'lru' || reason === 'bytes'
+      const shouldRestore =
+        !isCapacityEviction ||
+        forceRetry ||
+        st.sectionsByShard.size === 0 ||
+        Boolean(preferGroupId && item.meta.groupId === preferGroupId)
+      if (!shouldRestore) continue
+      st.evictedShardsByKey.delete(key)
+      if (
+        !st.loadedShardKeys.has(key) &&
+        !st.failedShardKeys.has(key) &&
+        !st.inFlightItems.has(key) &&
+        !st.pendingShards.some((p) => p.key === key)
+      ) {
+        st.pendingShards.push(item)
+      }
+    }
+  }
+
+  async ensureLoaded(locale: string, preferGroupId: string | null, opts?: { forceRetry?: boolean; signal?: AbortSignal }): Promise<void> {
+    this.setActiveLocale(locale)
+    this.shardPool.pruneExpired()
     const st = this.getOrCreateState(locale)
     const basePrefix = this.opts.base.replace(/\/$/, '')
     const publicBase = `${basePrefix}/search/${locale}`
     const forceRetry = Boolean(opts?.forceRetry)
+    const callerSignal = opts?.signal
+    const myAbortEpoch = st.abortEpoch
 
     if (forceRetry && st.loadError) {
       st.loadError = false
@@ -660,17 +895,38 @@ export class LectureSearchEngine {
       return
     }
 
+    if (callerSignal?.aborted || st.abortEpoch !== myAbortEpoch) {
+      return
+    }
     if (forceRetry) {
       this.requeueFailedShards(st)
     }
+    this.requeueEvictedShards(st, preferGroupId, forceRetry)
     this.prioritizeShards(st, preferGroupId)
-    void this.pumpShards(st, preferGroupId)
+    void this.pumpShards(st, preferGroupId, callerSignal)
   }
 
-  private pumpShards(st: LocaleIndexState, preferGroupId: string | null): Promise<void> {
+  private pumpShards(st: LocaleIndexState, preferGroupId: string | null, callerSignal?: AbortSignal): Promise<void> {
     if (st.shardsPumpPromise) {
       this.prioritizeShards(st, preferGroupId)
       return st.shardsPumpPromise
+    }
+    if (st.pendingShards.length === 0) {
+      return Promise.resolve()
+    }
+
+    const controller = new AbortController()
+    const myPumpEpoch = ++st.pumpEpoch
+    st.pumpAbortController = controller
+    const onCallerAbort = () => {
+      if (st.pumpEpoch === myPumpEpoch) this.abortShards(st.locale)
+    }
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        onCallerAbort()
+        return Promise.resolve()
+      }
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true })
     }
 
     st.shardsPumpPromise = (async () => {
@@ -679,8 +935,12 @@ export class LectureSearchEngine {
 
       const worker = async (): Promise<void> => {
         for (;;) {
+          if (controller.signal.aborted || st.pumpEpoch !== myPumpEpoch) return
           const item = nextItem()
           if (!item) return
+          const poolKey = this.poolKeyOf(st.locale, item.key)
+          if (this.shardPool.get(poolKey)) continue
+          st.inFlightItems.set(item.key, item)
           st.inFlightBytes.set(item.key, 0)
           this.opts.onStateChange?.()
           try {
@@ -689,12 +949,15 @@ export class LectureSearchEngine {
               item.credentials,
               this.fetchImpl,
               (bytes) => {
-                if (this.isStaleShard(st, item)) return
+                if (controller.signal.aborted || st.pumpEpoch !== myPumpEpoch || this.isStaleShard(st, item)) return
                 st.inFlightBytes.set(item.key, Math.min(bytes, item.meta.bytes))
                 this.opts.onStateChange?.()
               },
               item.cache,
+              controller.signal,
             )
+            if (controller.signal.aborted || st.pumpEpoch !== myPumpEpoch) return
+            st.inFlightItems.delete(item.key)
             st.inFlightBytes.delete(item.key)
             if (this.isStaleShard(st, item)) {
               this.opts.onStateChange?.()
@@ -707,6 +970,7 @@ export class LectureSearchEngine {
                 if (!url) continue
                 const doc = st.docsByUrl.get(url)
                 if (!doc) continue
+                const crumb = pathSegs.join(' › ')
                 parsedSections.push({
                   groupId: doc.groupId,
                   groupTitle: doc.groupTitle,
@@ -716,7 +980,8 @@ export class LectureSearchEngine {
                   url,
                   displayTitle: doc.displayTitle,
                   anchor,
-                  crumb: pathSegs.join(' › '),
+                  crumb,
+                  crumbLower: crumb.toLowerCase(),
                   text,
                   textLower: text.toLowerCase(),
                 })
@@ -726,11 +991,27 @@ export class LectureSearchEngine {
               st.failedShardKeys.delete(item.key)
               st.failedShardsByKey.delete(item.key)
               st.finishedBytes.set(item.key, item.meta.bytes)
+              this.shardPool.set(poolKey, { locale: st.locale, shardKey: item.key, sections: parsedSections })
             } else {
               st.failedShardKeys.add(item.key)
               st.failedShardsByKey.set(item.key, item)
             }
-          } catch {
+          } catch (err) {
+            if (controller.signal.aborted || st.pumpEpoch !== myPumpEpoch || isAbortError(err)) {
+              if (st.pumpEpoch === myPumpEpoch) {
+                st.inFlightItems.delete(item.key)
+                st.inFlightBytes.delete(item.key)
+                if (
+                  !this.isStaleShard(st, item) &&
+                  !st.loadedShardKeys.has(item.key) &&
+                  !st.pendingShards.some((p) => p.key === item.key)
+                ) {
+                  st.pendingShards.push(item)
+                }
+              }
+              return
+            }
+            st.inFlightItems.delete(item.key)
             st.inFlightBytes.delete(item.key)
             if (!this.isStaleShard(st, item)) {
               st.failedShardKeys.add(item.key)
@@ -741,9 +1022,16 @@ export class LectureSearchEngine {
         }
       }
 
-      await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
-      st.shardsPumpPromise = null
-      this.opts.onStateChange?.()
+      try {
+        await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()))
+      } finally {
+        callerSignal?.removeEventListener('abort', onCallerAbort)
+        if (st.pumpEpoch === myPumpEpoch) {
+          st.shardsPumpPromise = null
+          st.pumpAbortController = null
+          this.opts.onStateChange?.()
+        }
+      }
     })()
 
     return st.shardsPumpPromise
@@ -860,6 +1148,7 @@ export class LectureSearchEngine {
     scope: 'all' | 'group',
     currentGroupId: string | null,
   ): { groups: SearchGroupSectionView[]; totalHits: number; elapsedMs: number } {
+    this.setActiveLocale(locale)
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now()
     const terms = parseQueryTerms(rawQuery)
     const st = this.states.get(locale)
@@ -973,18 +1262,21 @@ export class LectureSearchEngine {
     }
 
     // Phase 2: Body sections from all currently-loaded shards
-    for (const sections of st.sectionsByShard.values()) {
+    for (const shardKey of [...st.sectionsByShard.keys()]) {
+      const pooled = this.shardPool.get(this.poolKeyOf(locale, shardKey))
+      const sections = pooled?.sections
+      if (!sections) continue
       for (const sec of sections) {
         const titleDoc = st.docsByUrl.get(sec.url)
         if (!matchesScope(titleDoc, sec.groupId)) continue
 
-        const combinedLower = `${sec.textLower} ${sec.crumb.toLowerCase()} ${sec.displayTitle.toLowerCase()} ${titleDoc?.fullTitle.toLowerCase() ?? ''} ${sec.groupId.toLowerCase()} ${sec.groupTitle.toLowerCase()} ${sec.code.toLowerCase()}`
+        const metaLower = titleDoc?.docMetaLower ?? ''
         let ok = true
         let inBodyCount = 0
         for (const t of termsLower) {
           if (sec.textLower.includes(t)) {
             inBodyCount++
-          } else if (!combinedLower.includes(t)) {
+          } else if (!sec.crumbLower.includes(t) && !metaLower.includes(t)) {
             ok = false
             break
           }
@@ -993,7 +1285,7 @@ export class LectureSearchEngine {
 
         let score = 12 + inBodyCount * 5
         if (sec.textLower.includes(phraseLower)) score += 18
-        if (sec.crumb.toLowerCase().includes(phraseLower)) score += 12
+        if (sec.crumbLower.includes(phraseLower)) score += 12
         const isConcept = titleDoc?.isConcept ?? (sec.groupId === 'CONCEPTS' || sec.code === 'CONCEPT')
         const href = isConcept ? sec.url : sec.anchor ? `${sec.url}#${sec.anchor}` : sec.url
         // If we already matched the same heading in Phase 1, enrich it with body snippet & boosted score!

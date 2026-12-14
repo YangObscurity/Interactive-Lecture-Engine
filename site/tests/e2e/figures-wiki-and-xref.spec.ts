@@ -389,10 +389,15 @@ test.describe('WP-F8: group figures wiki thumbnails, dark mode, skins & cross-re
     expect(pageErrors).toEqual([])
   })
 
-  test('a page with a figure loads the viewer library ahead of the first click', async ({ page, pageErrors }) => {
+  test('a page with a figure loads the viewer library on hover intent ahead of the first click', async ({ page, pageErrors }) => {
     const requested: string[] = []
     page.on('request', (req) => requested.push(req.url()))
     await gotoAndSettle(page, FIG_LECTURE)
+    await page.waitForTimeout(250)
+    // Phase 2 R1: zero eager PhotoSwipe fetch on initial page mount prior to user intent
+    expect(requested.filter((u) => /photoswipe/i.test(u))).toEqual([])
+    // Hovering a figure prewarms the viewer library ahead of the first click
+    await page.locator('figure.lec-fig .lec-fig-media').first().hover()
     await expect.poll(() => requested.some((u) => /photoswipe/i.test(u))).toBe(true)
     expect(pageErrors).toEqual([])
   })

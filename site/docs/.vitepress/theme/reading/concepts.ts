@@ -11,9 +11,11 @@
  */
 import type { PageFeature } from '../core/types'
 import { CHARTS_SETTLED_EVENT, type ChartsSettledDetail } from '../core/lifecycle'
+import { getLocaleKeys } from '../core/locales'
 import { prefersReducedMotion, readMotionMs } from '../core/motion'
-import { normalisePath } from '../core/route'
-import { getAccess, lectureAccessOf } from '../access/store'
+import { ReclaimablePool, reclamationManager, type ReclaimableAdapter, type TrimMode } from '../core/reclamation'
+import { normalisePath, parseLecture } from '../core/route'
+import { accessVersion, getAccess, lectureAccessOf } from '../access/store'
 import { tierBasePath } from '../../access/tiers'
 import { currentLang, translate } from '../../i18n/index.ts'
 import type { ConceptHoverEntry, ConceptHoverPayload } from '../../concepts/frontmatter'
@@ -34,21 +36,52 @@ interface HoverRuntimeOptions {
   siteData: () => unknown
 }
 
+const HOVER_GRACE_MS = 300_000
+
 let runtimeOpts: HoverRuntimeOptions = { base: '/', siteData: () => ({}) }
-let hoverCache: Record<string, ConceptHoverEntry> | null = null
 let hoverPromise: Promise<Record<string, ConceptHoverEntry>> | null = null
 let lastVisitedPath: string | null = null
 let currentActivePath: string | null = null
+let lastHoverAccessVersion = accessVersion()
+let hoverEpochCounter = 0
+let hoverGraceTimer: ReturnType<typeof setTimeout> | null = null
 
-export function configureConceptsRuntime(opts: HoverRuntimeOptions): void {
-  runtimeOpts = opts
+function estimateHoverBytes(items: Record<string, ConceptHoverEntry>): number {
+  try {
+    return JSON.stringify(items).length
+  } catch {
+    return Object.keys(items).length * 128
+  }
 }
 
-export function resetConceptRuntimeForTest(): void {
-  hoverCache = null
+const hoverPool = new ReclaimablePool<number, Record<string, ConceptHoverEntry>>({
+  id: 'concepts.hover',
+  maxEntries: 1,
+  sizeOf: estimateHoverBytes,
+})
+hoverPool.setAccessEpoch(lastHoverAccessVersion)
+
+function cancelHoverGraceTimer(): void {
+  if (hoverGraceTimer !== null) {
+    clearTimeout(hoverGraceTimer)
+    hoverGraceTimer = null
+  }
+}
+
+function clearHoverCache(reason: 'access' | 'trim' | 'route' = 'trim'): number {
+  hoverEpochCounter++
   hoverPromise = null
-  lastVisitedPath = null
-  currentActivePath = null
+  return hoverPool.clear(reason)
+}
+
+function syncHoverAccessVersion(): number {
+  const cur = accessVersion()
+  if (cur !== lastHoverAccessVersion) {
+    lastHoverAccessVersion = cur
+    hoverPool.setAccessEpoch(cur)
+    clearHoverCache('access')
+  }
+  return cur
 }
 
 function isConceptUrlPath(p: string): boolean {
@@ -58,6 +91,60 @@ function isConceptUrlPath(p: string): boolean {
     /^\/[a-z]{2}(?:-[a-z]{2})?\/concepts\//i.test(norm) ||
     /^\/_access\/[^/]+\/concepts\//i.test(norm)
   )
+}
+
+function isLectureOrConceptRoute(p: string): boolean {
+  return isConceptUrlPath(p) || parseLecture(p, runtimeOpts.base, getLocaleKeys()) !== null
+}
+
+const hoverReclaimAdapter: ReclaimableAdapter = {
+  id: 'concepts.hover',
+  stats: () => hoverPool.stats(),
+  trim(mode: TrimMode): number {
+    if (mode === 'all' || mode === 'access' || mode === 'idle') {
+      cancelHoverGraceTimer()
+      return clearHoverCache(mode === 'access' ? 'access' : 'trim')
+    }
+    return hoverPool.pruneExpired()
+  },
+  onRouteLeave(fromPath: string | null, toPath: string): void {
+    if (isLectureOrConceptRoute(toPath)) {
+      cancelHoverGraceTimer()
+      return
+    }
+    if (
+      fromPath !== null &&
+      isLectureOrConceptRoute(fromPath) &&
+      (hoverPool.size > 0 || hoverPromise !== null) &&
+      hoverGraceTimer === null
+    ) {
+      hoverGraceTimer = setTimeout(() => {
+        hoverGraceTimer = null
+        clearHoverCache('route')
+      }, HOVER_GRACE_MS)
+    }
+  },
+  onAccessChange(nextAccessEpoch: number): void {
+    cancelHoverGraceTimer()
+    lastHoverAccessVersion = accessVersion()
+    hoverPool.setAccessEpoch(nextAccessEpoch)
+    clearHoverCache('access')
+  },
+}
+
+reclamationManager.register(hoverReclaimAdapter)
+
+export function configureConceptsRuntime(opts: HoverRuntimeOptions): void {
+  runtimeOpts = opts
+}
+
+export function resetConceptRuntimeForTest(): void {
+  cancelHoverGraceTimer()
+  clearHoverCache('trim')
+  lastHoverAccessVersion = accessVersion()
+  hoverPool.setAccessEpoch(lastHoverAccessVersion)
+  lastVisitedPath = null
+  currentActivePath = null
 }
 
 function readReturnState(): ConceptReturnState | null {
@@ -161,10 +248,14 @@ async function fetchJsonSafe(url: string, credentials: RequestCredentials = 'sam
 }
 
 export async function ensureHoverSummariesLoaded(): Promise<Record<string, ConceptHoverEntry>> {
-  if (hoverCache) return hoverCache
+  const ver = syncHoverAccessVersion()
+  const hit = hoverPool.get(ver)
+  if (hit) return hit
   if (hoverPromise) return hoverPromise
 
-  hoverPromise = (async () => {
+  const myEpoch = hoverEpochCounter
+  const myVer = ver
+  const p = (async () => {
     const merged: Record<string, ConceptHoverEntry> = {}
 
     if (import.meta.env.DEV) {
@@ -172,7 +263,10 @@ export async function ensureHoverSummariesLoaded(): Promise<Record<string, Conce
       const devPayload = await fetchJsonSafe(`${devBase}/concepts/hover`, 'same-origin')
       if (devPayload) {
         Object.assign(merged, devPayload.items)
-        hoverCache = merged
+        syncHoverAccessVersion()
+        if (myEpoch === hoverEpochCounter && myVer === lastHoverAccessVersion) {
+          hoverPool.set(myVer, merged)
+        }
         return merged
       }
     }
@@ -191,15 +285,21 @@ export async function ensureHoverSummariesLoaded(): Promise<Record<string, Conce
       }
     }
 
-    hoverCache = merged
+    syncHoverAccessVersion()
+    if (myEpoch !== hoverEpochCounter || myVer !== lastHoverAccessVersion) {
+      return {}
+    }
+    hoverPool.set(myVer, merged)
     return merged
   })()
 
+  hoverPromise = p
   try {
-    return await hoverPromise
+    return await p
   } catch {
-    hoverPromise = null
     return {}
+  } finally {
+    if (hoverPromise === p) hoverPromise = null
   }
 }
 

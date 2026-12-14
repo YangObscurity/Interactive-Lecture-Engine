@@ -1,11 +1,10 @@
 /**
- * i18n/en.ts - English dictionary. Typed `Record<MessageKey, string>` against zh-CN.ts:
+ * i18n/en.ts - English core dictionary. Typed `CoreMessages` (`Record<CoreMessageKey, string>`) against zh-CN.ts:
  * a missing or extra key is a vue-tsc error. Keep placeholders identical to the zh-CN value.
  */
-import type { Messages } from './index.ts'
-import { dashboardEn } from './dashboard.en.ts'
+import type { CoreMessages } from './index.ts'
 
-export const en: Messages = {
+export const en: CoreMessages = {
   // ---- VitePress chrome (themeConfig) -------------------------------------------------------
   'chrome.outline': 'In this lecture',
   'chrome.sidebarMenu': 'Lectures',
@@ -673,6 +672,8 @@ export const en: Messages = {
   'dashboard.gateForbidden': 'Account "{user}" does not hold the admin role required for this dashboard.',
   'dashboard.gateUnavailable': 'Unable to verify identity ({reason}); admin API requests blocked.',
   'dashboard.gateRetry': 'Retry Session Check',
+  'dashboard.localeLoadError': 'Failed to load dashboard language resources (network error or updated bundle). Please retry.',
+  'dashboard.localeRetry': 'Retry',
   'dashboard.tabOverview': 'Overview',
   'dashboard.tabHealth': 'Health',
   'dashboard.tabThemes': 'Themes',
@@ -929,6 +930,4 @@ export const en: Messages = {
   'dashboard.conceptsNoneSource': 'Not recorded',
   'dashboard.conceptsCountDrafts': '{n} draft(s)',
   'dashboard.conceptsCountPublished': '{n} published',
-  // ---- Dashboard v3 (S4b): dsh.* lives in dashboard.en.ts ----
-  ...dashboardEn,
 }

@@ -125,37 +125,57 @@ export function conceptsFileOf(
   return { version: TOOLS_DATA_VERSION, tier, generatedAt, concepts }
 }
 
-export function lecturesFileOf(lectures: readonly LectureFileEntry[], tier: string, md: MarkdownParser): ToolLecturesFile {
-  const entries: ToolLectureEntry[] = []
-  for (const lec of lectures) {
-    if (lec.tier !== tier) continue
-    entries.push({
-      route: lec.urlPath,
-      id: lec.code,
-      group: lec.groupId,
-      title: lec.title,
-      sections: splitLectureSections(lec.raw, md, lec.title, lec.relDocsPath),
-    })
+export type LectureToolSource = Omit<LectureFileEntry, 'raw'> & { raw?: string }
+
+function resolveLectureRaw(lec: LectureToolSource): string {
+  return lec.raw !== undefined ? lec.raw : fs.readFileSync(lec.absPath, 'utf8')
+}
+
+function sortedTierLectures(lectures: readonly LectureToolSource[], tier: string): LectureToolSource[] {
+  return lectures.filter((lec) => lec.tier === tier).sort((a, b) => a.urlPath.localeCompare(b.urlPath))
+}
+
+function lectureEntryOf(lec: LectureToolSource, md: MarkdownParser): ToolLectureEntry {
+  return {
+    route: lec.urlPath,
+    id: lec.code,
+    group: lec.groupId,
+    title: lec.title,
+    sections: splitLectureSections(resolveLectureRaw(lec), md, lec.title, lec.relDocsPath),
   }
-  entries.sort((a, b) => a.route.localeCompare(b.route))
+}
+
+export function lecturesFileOf(lectures: readonly LectureToolSource[], tier: string, md: MarkdownParser): ToolLecturesFile {
+  const entries = sortedTierLectures(lectures, tier).map((lec) => lectureEntryOf(lec, md))
   return { version: TOOLS_DATA_VERSION, tier, lectures: entries }
 }
 
 export interface ToolFilesInput {
   records: readonly ConceptRecord[]
   /** Every scanned lecture (all languages); translated copies are dropped here. */
-  lectures: readonly LectureFileEntry[]
+  lectures: readonly LectureToolSource[]
   accessPlan: AccessPlan
   localeKeys: readonly string[]
   md: MarkdownParser
   generatedAt?: string
+  /** Optional prebuilt concept graph to avoid recomputing backlinks from raw lecture strings. */
+  graph?: ConceptGraph
+}
+
+function graphForToolFiles(input: ToolFilesInput, lectures: readonly LectureToolSource[]): ConceptGraph {
+  if (input.graph) return input.graph
+  const lecturesWithRaw: LectureFileEntry[] = lectures.map((lec) => ({
+    ...lec,
+    raw: resolveLectureRaw(lec),
+  }))
+  return buildGraphFromRecords(input.records, lecturesWithRaw)
 }
 
 /** Every tool file of the build, keyed by path relative to the output directory. */
 export function buildToolFiles(input: ToolFilesInput): Map<string, string> {
   const generatedAt = input.generatedAt ?? new Date().toISOString()
-  const lectures = rootLocaleLectures(input.lectures, input.localeKeys, input.accessPlan)
-  const graph = buildGraphFromRecords(input.records, lectures)
+  const lectures = rootLocaleLectures(input.lectures as readonly LectureFileEntry[], input.localeKeys, input.accessPlan)
+  const graph = graphForToolFiles(input, lectures)
   const tiers = toolTiersOf(input.accessPlan)
   const out = new Map<string, string>()
   for (const t of tiers) {
@@ -168,13 +188,65 @@ export function buildToolFiles(input: ToolFilesInput): Map<string, string> {
   return out
 }
 
-export function writeToolFiles(outDir: string, input: ToolFilesInput): Map<string, number> {
-  const sizes = new Map<string, number>()
-  for (const [rel, body] of buildToolFiles(input)) {
-    const abs = path.join(outDir, rel)
-    fs.mkdirSync(path.dirname(abs), { recursive: true })
-    fs.writeFileSync(abs, body, 'utf8')
-    sizes.set(rel, Buffer.byteLength(body, 'utf8'))
+function writeTextAndMeasure(absPath: string, body: string): number {
+  fs.mkdirSync(path.dirname(absPath), { recursive: true })
+  fs.writeFileSync(absPath, body, 'utf8')
+  return Buffer.byteLength(body, 'utf8')
+}
+
+function writeLecturesFileStreaming(
+  absPath: string,
+  lectures: readonly LectureToolSource[],
+  tier: string,
+  md: MarkdownParser,
+): number {
+  fs.mkdirSync(path.dirname(absPath), { recursive: true })
+  const tierLectures = sortedTierLectures(lectures, tier)
+  const fd = fs.openSync(absPath, 'w')
+  let bytes = 0
+  const writeChunk = (text: string): void => {
+    const buf = Buffer.from(text, 'utf8')
+    let offset = 0
+    while (offset < buf.length) {
+      offset += fs.writeSync(fd, buf, offset, buf.length - offset)
+    }
+    bytes += buf.length
   }
+  try {
+    writeChunk(`{"version":${JSON.stringify(TOOLS_DATA_VERSION)},"tier":${JSON.stringify(tier)},"lectures":[`)
+    for (let i = 0; i < tierLectures.length; i++) {
+      const entry = lectureEntryOf(tierLectures[i]!, md)
+      writeChunk((i > 0 ? ',' : '') + JSON.stringify(entry))
+    }
+    writeChunk(']}')
+  } finally {
+    fs.closeSync(fd)
+  }
+  return bytes
+}
+
+export function writeToolFiles(outDir: string, input: ToolFilesInput): Map<string, number> {
+  const generatedAt = input.generatedAt ?? new Date().toISOString()
+  const lectures = rootLocaleLectures(input.lectures as readonly LectureFileEntry[], input.localeKeys, input.accessPlan)
+  const graph = graphForToolFiles(input, lectures)
+  const tiers = toolTiersOf(input.accessPlan)
+  const sizes = new Map<string, number>()
+
+  for (const t of tiers) {
+    const dir = toolsDirOf(t.id, input.accessPlan.inlineTier)
+    const conceptsRel = `${dir}/concepts.json`
+    sizes.set(
+      conceptsRel,
+      writeTextAndMeasure(path.join(outDir, conceptsRel), JSON.stringify(conceptsFileOf(graph, input.records, t.id, generatedAt))),
+    )
+    const lecturesRel = `${dir}/lectures.json`
+    sizes.set(
+      lecturesRel,
+      writeLecturesFileStreaming(path.join(outDir, lecturesRel), lectures, t.id, input.md),
+    )
+  }
+
+  const tiersFile: ToolTiersFile = { version: TOOLS_DATA_VERSION, tiers }
+  sizes.set('tools/tiers.json', writeTextAndMeasure(path.join(outDir, 'tools/tiers.json'), JSON.stringify(tiersFile)))
   return sizes
 }

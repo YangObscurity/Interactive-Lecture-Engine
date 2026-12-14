@@ -87,6 +87,7 @@ for (const theme of ['reader', 'datasheet'] as const) {
       await useTheme(page, theme, 'light')
       await gotoAndSettle(page, LECTURE)
       await page.locator('.cm-trigger').first().click()
+      await expect(page.locator('.cm-groups a').first()).toBeVisible()
       // 04.1 `.cm-groups a { padding: 5px 12px 5px 8px }` 13.5px x 1.6 -> 31.6; `.cm-hint` 12px x 1.6 + 16 + 1 -> 36.2
       const groups = await boxes(page, '.cm-groups a')
       expect(groups.length).toBeGreaterThan(1)
@@ -95,6 +96,7 @@ for (const theme of ['reader', 'datasheet'] as const) {
       await page.keyboard.press('Escape')
 
       await page.locator('[data-lec-settings-btn]').click()
+      await expect(page.locator('.rs-panel')).toBeVisible()
       // 02 `.set-wrap { grid-template-columns: 360px ... }`; `.seg button { 13px; padding: 5px 12px }` line normal:
       // board measures 27 (reader font) / 29 (datasheet font)
       near((await boxes(page, '.rs-panel'))[0].w, 360, 0.5, 'settings panel width')

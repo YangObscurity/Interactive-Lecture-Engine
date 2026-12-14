@@ -15,6 +15,7 @@
 
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, useData } from 'vitepress'
+import { endBodyHydration } from '../../core/bodyHydration'
 import { useLectureContext } from './useLectureContext'
 import { ICONS } from './icons'
 import { useSession } from '../../auth/useSession'
@@ -197,6 +198,7 @@ watch(
 )
 
 onMounted(() => {
+  endBodyHydration()
   isMounted.value = true
   nextTick(() => {
     resolveMountAnchor()

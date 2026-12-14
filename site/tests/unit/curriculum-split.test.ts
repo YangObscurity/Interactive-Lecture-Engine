@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
 import { statsOf, type CurriculumData, type CurriculumGroup } from '../../docs/.vitepress/curriculum/data'
 import { isCurriculumSlice, mergeCurriculum, splitCurriculum, type CurriculumSlice } from '../../docs/.vitepress/curriculum/split'
 import { curriculumSliceOf } from '../../docs/.vitepress/access/build.mts'
 import { resolveAccess } from '../../docs/.vitepress/access/tiers'
-import { loadCurriculumWith, slicesOf, type CurriculumDeps } from '../../docs/.vitepress/theme/curriculum/loader'
+import { configureAccess } from '../../docs/.vitepress/theme/access/store'
+import { reclamationManager } from '../../docs/.vitepress/theme/core/reclamation'
+import { __resetCurriculumCacheForTests, loadCurriculum, loadCurriculumWith, slicesOf, type CurriculumDeps } from '../../docs/.vitepress/theme/curriculum/loader'
 import type { AccessResult } from '../../docs/.vitepress/theme/access/resolve'
 import type { AccessDeps } from '../../docs/.vitepress/theme/access/resolve'
 
@@ -222,5 +226,44 @@ describe('client loader: inline part + readable tiers', () => {
     const { d } = deps([], {})
     const broken: CurriculumDeps = { ...d, inline: async () => Promise.reject(new Error('chunk')) }
     expect(await loadCurriculumWith(broken, 'root')).toEqual({ version: 1, locale: 'root', groups: [], edges: [], stats: { groups: 0, lectures: 0, edges: 0 } })
+  })
+})
+
+describe('curriculum loader dynamic import & reclamation pool', () => {
+  afterEach(() => {
+    __resetCurriculumCacheForTests()
+    configureAccess({ siteData: { value: {} }, withBase: (p) => p })
+  })
+
+  it('uses dynamic import for curriculum.data.mts and evicts via curriculum pool (LRU=2, onAccessChange, trim)', async () => {
+    const loaderSrc = fs.readFileSync(path.resolve(__dirname, '../../docs/.vitepress/theme/curriculum/loader.ts'), 'utf8')
+    expect(loaderSrc).not.toMatch(/^\s*import\s+.*from\s+['"]\.\/curriculum\.data\.mts['"]/m)
+    expect(loaderSrc).toMatch(/import\(['"]\.\/curriculum\.data\.mts['"]\)/)
+
+    __resetCurriculumCacheForTests()
+    configureAccess({ siteData: { value: {} }, withBase: (p) => p })
+    expect(reclamationManager.hasAdapter('curriculum')).toBe(true)
+
+    await loadCurriculum('root')
+    await loadCurriculum('en')
+    let snap = reclamationManager.describe().pools.curriculum
+    expect(snap.maxEntries).toBe(2)
+    expect(snap.entries).toBe(2)
+    expect(snap.approxBytes).toBeGreaterThan(0)
+
+    // 3rd locale evicts oldest via LRU (entries capped at 2)
+    await loadCurriculum('ja')
+    snap = reclamationManager.describe().pools.curriculum
+    expect(snap.entries).toBe(2)
+    expect(snap.evictions).toBeGreaterThanOrEqual(1)
+
+    // Access epoch bump purges stale epoch entries immediately
+    reclamationManager.onAccessChange(2)
+    expect(reclamationManager.describe().pools.curriculum.entries).toBe(0)
+
+    await loadCurriculum('root')
+    expect(reclamationManager.describe().pools.curriculum.entries).toBe(1)
+    reclamationManager.evictPool('curriculum')
+    expect(reclamationManager.describe().pools.curriculum.entries).toBe(0)
   })
 })

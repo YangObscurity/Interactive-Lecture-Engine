@@ -3,18 +3,23 @@
  * keys follow the naming rule, values are non-empty; translate() falls back requested -> root -> zh-CN
  * and interpolates `{name}`; pickLocalized() falls back to the root-language field; localeKeyOf().
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   DICTIONARIES,
   LANG_CODES,
   MESSAGE_KEY_RE,
+  dictVersion,
   localeKeyOf,
   normalizeLang,
   pickLocalized,
+  registerMessages,
   translate,
   type LangCode,
   type MessageKey,
 } from '../../docs/.vitepress/i18n/index.ts'
+import { ensureDashboardLocaleLoaded, ensureLocaleLoaded } from '../../docs/.vitepress/i18n/loader.ts'
+import { dashboardEn } from '../../docs/.vitepress/i18n/dashboard.en.ts'
+import { dashboardZhCN } from '../../docs/.vitepress/i18n/dashboard.zh-CN.ts'
 import { en } from '../../docs/.vitepress/i18n/en.ts'
 import { zhCN } from '../../docs/.vitepress/i18n/zh-CN.ts'
 
@@ -126,5 +131,113 @@ describe('language helpers', () => {
     expect(normalizeLang('zh-CN')).toBe('zh-CN')
     expect(normalizeLang('fr')).toBeNull()
     expect(normalizeLang('')).toBeNull()
+  })
+})
+
+describe('core vs dashboard dictionary split', () => {
+  const dashKeys = Object.keys(dashboardZhCN).sort()
+
+  it('dashboard.zh-CN and dashboard.en have identical key sets and dsh.* naming', () => {
+    expect(Object.keys(dashboardEn).sort()).toEqual(dashKeys)
+    expect(dashKeys.filter((k) => !MESSAGE_KEY_RE.test(k))).toEqual([])
+    expect(dashKeys.filter((k) => !k.startsWith('dsh.'))).toEqual([])
+  })
+
+  it('dashboard placeholder sets are identical per key and values are non-empty', () => {
+    const diff = dashKeys.filter(
+      (k) => placeholders((dashboardZhCN as Dict)[k] as string).join() !== placeholders((dashboardEn as Dict)[k] as string).join(),
+    )
+    expect(diff).toEqual([])
+    for (const [label, dict] of [
+      ['dashboard.zh-CN', dashboardZhCN],
+      ['dashboard.en', dashboardEn],
+    ] as const) {
+      const empty = Object.entries(dict).filter(([, v]) => v.trim() === '')
+      expect(empty, label).toEqual([])
+    }
+  })
+
+  it('core and dashboard dictionaries have zero key overlap', () => {
+    const coreSet = new Set(zhKeys)
+    expect(dashKeys.filter((k) => coreSet.has(k))).toEqual([])
+    expect(zhKeys.filter((k) => k.startsWith('dsh.'))).toEqual([])
+  })
+})
+
+describe('registerMessages and lazy loaders', () => {
+  it('registerMessages merges keys, bumps dictVersion on change, and updates translate()', () => {
+    const enDict = DICTIONARIES.en as Dict
+    const prev = enDict['nav.home']
+    const v0 = dictVersion.value
+    try {
+      registerMessages('en', { 'nav.home': 'Overview (custom)' })
+      expect(dictVersion.value).toBe(v0 + 1)
+      expect(translate('en', 'nav.home')).toBe('Overview (custom)')
+      expect(translate('en', 'search.button')).toBe(en['search.button'])
+
+      // Re-registering identical value does not bump dictVersion unnecessarily
+      registerMessages('en', { 'nav.home': 'Overview (custom)' })
+      expect(dictVersion.value).toBe(v0 + 1)
+    } finally {
+      registerMessages('en', { 'nav.home': prev })
+    }
+    expect(translate('en', 'nav.home')).toBe(prev)
+  })
+
+  it('ensureLocaleLoaded handles zh-CN no-op and deduplicates inflight en loads', async () => {
+    await expect(ensureLocaleLoaded('zh-CN')).resolves.toBeUndefined()
+    await expect(ensureLocaleLoaded('en')).resolves.toBeUndefined()
+
+    vi.resetModules()
+    try {
+      const freshIndex = await import('../../docs/.vitepress/i18n/index.ts')
+      const freshLoader = await import('../../docs/.vitepress/i18n/loader.ts')
+      delete (freshIndex.DICTIONARIES.en as Dict)['nav.home']
+      expect(freshIndex.translate('en', 'nav.home')).toBe('总览')
+
+      const p1 = freshLoader.ensureLocaleLoaded('en')
+      const p2 = freshLoader.ensureLocaleLoaded('en')
+      expect(p1).toBe(p2)
+      await p1
+      expect(freshIndex.translate('en', 'nav.home')).toBe('Overview')
+    } finally {
+      vi.resetModules()
+    }
+  })
+
+  it('ensureDashboardLocaleLoaded deduplicates inflight loads and registers dsh.* for zh-CN and en', async () => {
+    await expect(ensureDashboardLocaleLoaded('zh-CN')).resolves.toBeUndefined()
+    await expect(ensureDashboardLocaleLoaded('en')).resolves.toBeUndefined()
+
+    vi.resetModules()
+    try {
+      const freshIndex = await import('../../docs/.vitepress/i18n/index.ts')
+      const freshLoader = await import('../../docs/.vitepress/i18n/loader.ts')
+
+      for (const l of ['zh-CN', 'en'] as const) {
+        const d = freshIndex.DICTIONARIES[l] as Dict
+        for (const k of Object.keys(d)) {
+          if (k.startsWith('dsh.')) delete d[k]
+        }
+      }
+      expect(freshLoader.isDashboardLocaleLoaded('zh-CN')).toBe(false)
+      expect(freshLoader.isDashboardLocaleLoaded('en')).toBe(false)
+
+      const zhP1 = freshLoader.ensureDashboardLocaleLoaded('zh-CN')
+      const zhP2 = freshLoader.ensureDashboardLocaleLoaded('zh-CN')
+      expect(zhP1).toBe(zhP2)
+      await zhP1
+      expect(freshLoader.isDashboardLocaleLoaded('zh-CN')).toBe(true)
+      expect(freshLoader.isDashboardLocaleLoaded('en')).toBe(true)
+      expect(freshIndex.translate('zh-CN', 'dsh.title')).toBe(dashboardZhCN['dsh.title'])
+
+      const enP1 = freshLoader.ensureDashboardLocaleLoaded('en')
+      const enP2 = freshLoader.ensureDashboardLocaleLoaded('en')
+      expect(enP1).toBe(enP2)
+      await enP1
+      expect(freshIndex.translate('en', 'dsh.title')).toBe(dashboardEn['dsh.title'])
+    } finally {
+      vi.resetModules()
+    }
   })
 })

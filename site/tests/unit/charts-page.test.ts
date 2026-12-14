@@ -1,6 +1,13 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CHARTS_SETTLED_EVENT, PageCharts, __resetPageStateForTests } from '../../docs/.vitepress/theme/charts/page'
+import {
+  CHARTS_SETTLED_EVENT,
+  PageCharts,
+  __resetPageStateForTests,
+  activeModalOrigin,
+  closeActiveModal,
+  isActiveModalOpen,
+} from '../../docs/.vitepress/theme/charts/page'
 import type { ChartsDeps, ChartsSettledDetail } from '../../docs/.vitepress/theme/charts/page'
 import { __resetLiveCountsForTests, liveCounts } from '../../docs/.vitepress/theme/charts/registry'
 import type { Renderer } from '../../docs/.vitepress/theme/charts/renderers/types'
@@ -226,6 +233,51 @@ describe('charts/page lifecycle', () => {
     expect(inline2.dataset.figNo).toBe('1')
     expect(inline2.dataset.figLabel).toBe('图 30-1')
     p2.destroy()
+  })
+
+  it('defers modal loading on mount, provides safe synchronous modal hooks, and opens/prewarms only on interaction', async () => {
+    const MODAL_HOOKS_SYM = Symbol.for('lecture.charts.modalHooks')
+    const prevHooks = (globalThis as Record<symbol, unknown>)[MODAL_HOOKS_SYM]
+    delete (globalThis as Record<symbol, unknown>)[MODAL_HOOKS_SYM]
+
+    try {
+      expect(isActiveModalOpen()).toBe(false)
+      expect(activeModalOrigin()).toBeNull()
+      document.documentElement.classList.add('chart-modal-open')
+      closeActiveModal()
+      expect(document.documentElement.classList.contains('chart-modal-open')).toBe(false)
+
+      const mockOpenChartModal = vi.fn()
+      const mockPreloadViewer = vi.fn()
+      vi.doMock('../../docs/.vitepress/theme/charts/modal', () => ({
+        openChartModal: mockOpenChartModal,
+        preloadViewer: mockPreloadViewer,
+        closeModal: vi.fn(),
+        isModalOpen: () => false,
+        modalOrigin: () => null,
+      }))
+
+      const page = new PageCharts('/g01/L01', new AbortController().signal, makeDeps([]))
+      await page.run()
+      // Mounting charts never preloads modal or viewer
+      expect(mockPreloadViewer).not.toHaveBeenCalled()
+      expect(mockOpenChartModal).not.toHaveBeenCalled()
+
+      const enlargeBtn = document.querySelector<HTMLButtonElement>('figure.chart button.chart-enlarge')!
+      enlargeBtn.dispatchEvent(new Event('pointerover', { bubbles: true }))
+      await vi.waitFor(() => expect(mockPreloadViewer).toHaveBeenCalledTimes(1))
+
+      enlargeBtn.click()
+      await vi.waitFor(() => expect(mockOpenChartModal).toHaveBeenCalledTimes(1))
+      page.destroy()
+    } finally {
+      vi.doUnmock('../../docs/.vitepress/theme/charts/modal')
+      if (prevHooks !== undefined) {
+        (globalThis as Record<symbol, unknown>)[MODAL_HOOKS_SYM] = prevHooks
+      } else {
+        delete (globalThis as Record<symbol, unknown>)[MODAL_HOOKS_SYM]
+      }
+    }
   })
 })
 

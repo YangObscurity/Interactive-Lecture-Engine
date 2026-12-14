@@ -11,6 +11,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useData, useRoute, useRouter, withBase } from 'vitepress'
 import { useT } from '../../i18n/useT.ts'
+import { endBodyHydration } from '../core/bodyHydration'
 import { getActiveConceptReturn, returnToSourceLecture } from '../reading/concepts'
 import {
   confirmConceptInDev,
@@ -144,6 +145,7 @@ async function loadAuthorSession(): Promise<void> {
 }
 
 onMounted(() => {
+  endBodyHydration()
   refreshActiveReturn()
   void loadAuthorSession()
 })

@@ -101,6 +101,9 @@ jobs:
       # Screenshot specs (@visual) compare with baselines recorded in Chrome on Windows (docs-dev/BUILD.md section 5),
       # so they do not run on Linux CI; every functional spec does.
       - run: npm run build:e2e
+      - name: check perf dist budget
+        if: matrix.shard == 1
+        run: npm run check:perf:dist -- --dist .e2e-demo/dist
       - run: npx playwright test --project prod --grep-invert @visual --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

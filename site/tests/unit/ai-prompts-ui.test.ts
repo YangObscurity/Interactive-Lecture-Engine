@@ -103,9 +103,12 @@ describe('AI companion quick action components (WP-F7)', () => {
 
     const toolbar = mount(SelectionToolbar)
     ;(toolbar.vm as unknown as { visible: boolean }).visible = true
-    await toolbar.vm.$nextTick()
-    const menuIds = Array.from(document.querySelectorAll('[data-ai-toolbar-action]')).map((el) => el.getAttribute('data-ai-toolbar-action'))
-    expect(menuIds).toEqual(['explain', 'summarize'])
+    await vi.waitFor(() => {
+      const ids = Array.from(document.querySelectorAll('[data-ai-toolbar-action]')).map((el) =>
+        el.getAttribute('data-ai-toolbar-action'),
+      )
+      expect(ids).toEqual(['explain', 'summarize'])
+    })
     toolbar.unmount()
   })
 })

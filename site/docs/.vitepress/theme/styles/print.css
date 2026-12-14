@@ -117,8 +117,8 @@
   .lec-search-backdrop,
   .lec-tcard,
   .rs-backdrop,
-  [data-lec-settings-panel],
-  .pswp.chart-modal {
+  .chart-modal,
+  [data-lec-settings-panel] {
     display: none !important;
     visibility: hidden !important;
   }

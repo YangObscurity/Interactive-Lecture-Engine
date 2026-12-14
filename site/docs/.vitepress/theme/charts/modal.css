@@ -1,0 +1,163 @@
+/* Unified PhotoSwipe v5 viewer skin overrides via --lec-* tokens (loaded on demand via ?url in charts/modal.ts) */
+html.dark .pswp.lec-viewer--raster .pswp__img {
+  background: var(--lec-text);
+  border: var(--lec-line-hair) solid var(--lec-border);
+  border-radius: var(--lec-radius-1);
+  padding: var(--lec-space-1);
+  box-sizing: border-box;
+}
+
+.pswp.chart-modal {
+  --pswp-bg: var(--lec-bg);
+  --pswp-placeholder-bg: var(--lec-surface);
+  --pswp-icon-color: var(--lec-text);
+  --pswp-error-text-color: var(--lec-danger);
+  --pswp-root-z-index: 220;
+  display: block;
+  padding: 0;
+  background: var(--lec-bg);
+}
+.pswp.chart-modal .chart-modal__bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  z-index: 20;
+  border-bottom: var(--lec-line-hair) solid var(--lec-border);
+  background: var(--lec-surface);
+}
+.pswp.chart-modal .chart-modal__counter {
+  font-family: var(--lec-font-mono);
+  font-size: 12px;
+  color: var(--lec-text-muted);
+  white-space: nowrap;
+}
+.pswp.chart-modal .chart-modal__orig {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: var(--lec-line-hair) solid var(--lec-border);
+  border-radius: var(--lec-radius-1);
+  background: var(--lec-bg);
+  color: var(--lec-accent);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
+}
+.pswp.chart-modal .chart-modal__orig[hidden] {
+  display: none;
+}
+.pswp.chart-modal .chart-modal__orig:hover {
+  border-color: var(--lec-accent);
+}
+.pswp.chart-modal .chart-modal__orig:active {
+  transform: scale(0.97);
+}
+.pswp.chart-modal .chart-modal__ops button {
+  border-radius: var(--lec-radius-1);
+  border-color: var(--lec-border);
+  background: var(--lec-bg);
+  color: var(--lec-text-muted);
+  transition:
+    border-color var(--lec-dur-fast) var(--lec-ease-out),
+    color var(--lec-dur-fast) var(--lec-ease-out),
+    background-color var(--lec-dur-fast) var(--lec-ease-out),
+    opacity var(--lec-dur-fast) var(--lec-ease-out),
+    transform var(--lec-dur-instant) var(--lec-ease-out);
+}
+.pswp.chart-modal .chart-modal__ops button:hover:not(:disabled) {
+  color: var(--lec-accent);
+  border-color: var(--lec-accent);
+}
+.pswp.chart-modal .chart-modal__ops button:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.pswp.chart-modal .chart-modal__ops button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.pswp.chart-modal .pswp__zoom-wrap:has(.chart-modal__slot) {
+  transform: translate3d(0, 44px, 0) !important;
+  width: 100%;
+  height: calc(100% - 44px);
+}
+.pswp.chart-modal .pswp__content:has(.chart-modal__slot) {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none;
+  display: flex;
+  overflow: visible;
+}
+.pswp.chart-modal .pswp__content {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  display: flex;
+  overflow: visible;
+}
+.pswp.chart-modal .chart-modal__slot,
+.pswp.chart-modal .chart-modal__stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  flex: 1 1 auto;
+  overflow: hidden;
+  display: block;
+  padding: 0;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.pswp.chart-modal .chart-modal__stage.grabbing {
+  cursor: grabbing;
+}
+.pswp.chart-modal .chart-modal__canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: auto !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.pswp.chart-modal .chart-modal__vec-host {
+  padding: var(--lec-space-2) !important;
+  background: var(--lec-bg) !important;
+  border: var(--lec-line-hair) solid var(--lec-border) !important;
+  border-radius: var(--lec-radius-1) !important;
+  line-height: 0;
+}
+html.dark .pswp.chart-modal .chart-modal__vec-host {
+  background: var(--lec-text) !important;
+}
+.pswp.chart-modal figure.chart--modal .chart-body {
+  width: auto;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  cursor: inherit;
+}
+.pswp.chart-modal .chart-modal__svg-fallback {
+  display: block;
+  max-width: none;
+}
+
+@media print {
+  .pswp.chart-modal {
+    display: none !important;
+    visibility: hidden !important;
+  }
+}

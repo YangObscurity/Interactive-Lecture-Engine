@@ -16,6 +16,7 @@ import type { Connect, Plugin, ResolvedConfig } from 'vite'
 import { resolveAccess, type AccessPlan } from '../access/tiers.ts'
 import { loadLectureConfig } from '../content/config.mts'
 import { type ContentPaths } from '../content/paths.mts'
+import type { ConceptGraph } from '../concepts/graph.ts'
 import {
   buildBacklinkPayloadsByTier,
   buildHoverPayloadsByTier,
@@ -24,10 +25,12 @@ import {
   draftsDirOf,
   loadConceptRecords,
   scanLectureFiles,
+  type ConceptBacklinkRecord,
+  type ConceptRecord,
   type GroupInfo,
 } from '../concepts/node.mts'
 import { createAnchorParser } from '../concepts/lectureSections.mts'
-import { buildToolFiles, writeToolFiles } from '../concepts/toolFiles.mts'
+import { buildToolFiles, writeToolFiles, type LectureToolSource } from '../concepts/toolFiles.mts'
 
 export interface ConceptsPluginInput {
   docsRoot: string
@@ -38,6 +41,28 @@ export interface ConceptsPluginInput {
 
 interface CachedPayloads {
   files: Map<string, string>
+}
+
+export function serializeConceptDistAssets(opts: {
+  records: readonly ConceptRecord[]
+  backlinks: ReadonlyMap<string, readonly ConceptBacklinkRecord[]>
+  accessPlan: AccessPlan
+}): Map<string, string> {
+  const out = new Map<string, string>()
+  const hoverByTier = buildHoverPayloadsByTier(opts.records, opts.accessPlan)
+  for (const [tier, payload] of hoverByTier) {
+    if (tier === opts.accessPlan.inlineTier) {
+      out.set('concepts-hover.json', JSON.stringify(payload))
+    } else {
+      out.set(`_access/${tier}/concepts-hover.json`, JSON.stringify(payload))
+    }
+  }
+
+  const { restrictedByTier } = buildBacklinkPayloadsByTier(opts.backlinks, opts.accessPlan)
+  for (const [tier, payload] of restrictedByTier) {
+    out.set(`_access/${tier}/concepts-backlinks.json`, JSON.stringify(payload))
+  }
+  return out
 }
 
 export function buildConceptDistAssets(input: ConceptsPluginInput, content?: ContentPaths): Map<string, string> {
@@ -51,17 +76,6 @@ export function buildConceptDistAssets(input: ConceptsPluginInput, content?: Con
     isDev: false,
     localeKeys: input.localeKeys,
   })
-
-  const out = new Map<string, string>()
-  const hoverByTier = buildHoverPayloadsByTier(records, input.accessPlan)
-  for (const [tier, payload] of hoverByTier) {
-    if (tier === input.accessPlan.inlineTier) {
-      out.set('concepts-hover.json', JSON.stringify(payload))
-    } else {
-      out.set(`_access/${tier}/concepts-hover.json`, JSON.stringify(payload))
-    }
-  }
-
   const lectures = scanLectureFiles({
     content: resolved,
     groups: input.allGroups,
@@ -69,21 +83,27 @@ export function buildConceptDistAssets(input: ConceptsPluginInput, content?: Con
     accessPlan: input.accessPlan,
   })
   const backlinks = computeConceptBacklinks(lectures)
-  const { restrictedByTier } = buildBacklinkPayloadsByTier(backlinks, input.accessPlan)
-  for (const [tier, payload] of restrictedByTier) {
-    out.set(`_access/${tier}/concepts-backlinks.json`, JSON.stringify(payload))
-  }
-
-  return out
+  return serializeConceptDistAssets({ records, backlinks, accessPlan: input.accessPlan })
 }
 
-export function writeConceptDistAssets(outDir: string, input: ConceptsPluginInput, content?: ContentPaths): void {
-  const assets = buildConceptDistAssets(input, content)
+export function writeConceptDistAssets(
+  outDir: string,
+  input: ConceptsPluginInput,
+  content?: ContentPaths,
+  prebuiltAssets?: ReadonlyMap<string, string>,
+): void {
+  const assets = prebuiltAssets ?? buildConceptDistAssets(input, content)
   for (const [rel, body] of assets) {
     const abs = path.join(outDir, rel)
     fs.mkdirSync(path.dirname(abs), { recursive: true })
     fs.writeFileSync(abs, body, 'utf8')
   }
+}
+
+export interface PrecomputedConceptToolsInput {
+  records?: readonly ConceptRecord[]
+  lectures?: readonly LectureToolSource[]
+  graph?: ConceptGraph
 }
 
 /**
@@ -94,24 +114,36 @@ export async function writeConceptToolsDist(
   outDir: string,
   input: ConceptsPluginInput,
   content?: ContentPaths,
+  precomputed?: PrecomputedConceptToolsInput,
 ): Promise<Map<string, number>> {
   const resolved = content ?? contentForDocsRoot(input.docsRoot)
-  const records = loadConceptRecords({
-    content: resolved,
-    accessPlan: input.accessPlan,
-    builtGroupIds: new Set(input.allGroups.map((g) => g.id)),
-    includeDrafts: false,
-    isDev: false,
-    localeKeys: input.localeKeys,
-  })
-  const lectures = scanLectureFiles({
-    content: resolved,
-    groups: input.allGroups,
-    localeKeys: input.localeKeys,
-    accessPlan: input.accessPlan,
-  })
+  const records =
+    precomputed?.records ??
+    loadConceptRecords({
+      content: resolved,
+      accessPlan: input.accessPlan,
+      builtGroupIds: new Set(input.allGroups.map((g) => g.id)),
+      includeDrafts: false,
+      isDev: false,
+      localeKeys: input.localeKeys,
+    })
+  const lectures =
+    precomputed?.lectures ??
+    scanLectureFiles({
+      content: resolved,
+      groups: input.allGroups,
+      localeKeys: input.localeKeys,
+      accessPlan: input.accessPlan,
+    })
   const md = await createAnchorParser(input.docsRoot)
-  return writeToolFiles(outDir, { records, lectures, accessPlan: input.accessPlan, localeKeys: input.localeKeys, md })
+  return writeToolFiles(outDir, {
+    records,
+    lectures,
+    accessPlan: input.accessPlan,
+    localeKeys: input.localeKeys,
+    md,
+    graph: precomputed?.graph,
+  })
 }
 
 export function conceptsVitePlugin(input: ConceptsPluginInput): Plugin {
@@ -158,16 +190,6 @@ export function conceptsVitePlugin(input: ConceptsPluginInput): Plugin {
       isDev: true,
       localeKeys: input.localeKeys,
     })
-
-    const map = new Map<string, string>()
-    const hoverByTier = buildHoverPayloadsByTier(records, plan)
-    for (const [tier, payload] of hoverByTier) {
-      if (tier === plan.inlineTier) {
-        map.set('concepts-hover.json', JSON.stringify(payload))
-      } else {
-        map.set(`_access/${tier}/concepts-hover.json`, JSON.stringify(payload))
-      }
-    }
     const lectures = scanLectureFiles({
       content,
       groups: input.allGroups,
@@ -175,11 +197,7 @@ export function conceptsVitePlugin(input: ConceptsPluginInput): Plugin {
       accessPlan: plan,
     })
     const backlinks = computeConceptBacklinks(lectures)
-    const { restrictedByTier } = buildBacklinkPayloadsByTier(backlinks, plan)
-    for (const [tier, payload] of restrictedByTier) {
-      map.set(`_access/${tier}/concepts-backlinks.json`, JSON.stringify(payload))
-    }
-
+    const map = serializeConceptDistAssets({ records, backlinks, accessPlan: plan })
     cache = { files: map }
     return map
   }

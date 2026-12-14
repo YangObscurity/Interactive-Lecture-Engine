@@ -14,6 +14,7 @@
  * SPA navigation `watch(() => route.path, lc.enter, { flush: 'post' })` (after DOM patch).
  */
 import type { AppFeature, PageContext, PageFeature } from './types'
+import { reclamationManager } from './reclamation'
 import { normalisePath } from './route'
 
 /**
@@ -132,10 +133,19 @@ export function createLifecycle(
 
   async function enter(rawPath: string): Promise<void> {
     installApp()
+    const prevPath = current?.path ?? null
     leave()
+    const nextPath = normalise(rawPath)
+    if (prevPath !== null) {
+      try {
+        reclamationManager.onRouteLeave(prevPath, nextPath)
+      } catch (err) {
+        onError('reclamation', err)
+      }
+    }
     const visit: Visit = {
       generation: ++generation,
-      path: normalise(rawPath),
+      path: nextPath,
       controller: new AbortController(),
       disposers: [],
       mounted: [],

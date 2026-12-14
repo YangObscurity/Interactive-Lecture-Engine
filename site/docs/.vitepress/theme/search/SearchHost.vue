@@ -11,7 +11,7 @@ import { useT } from '../../i18n/useT.ts'
 import { splitLocale } from '../core/route.ts'
 import { trapFocus } from '../core/focusTrap.ts'
 import { useProgress } from '../progress/useProgress.ts'
-import { LecSlot } from '../slots/index.ts'
+import { LecSlot, slotRuntime } from '../slots/index.ts'
 import type { SearchGroupSectionView, SearchHitView, SearchPanelProps } from '../slots/registry.ts'
 import { LectureSearchEngine } from './engine.ts'
 
@@ -145,6 +145,7 @@ function openSearch(): void {
   // spec board 04.2: on a group or lecture page the default scope is "this group"
   scope.value = currentGroupId.value ? 'group' : 'all'
   isOpen.value = true
+  engine.setSearchOpen(true)
   loadIndex(true)
   void nextTick(() => {
     if (isOpen.value) {
@@ -162,6 +163,7 @@ function loadIndex(forceRetry = false): void {
 function closeSearch(): void {
   if (!isOpen.value) return
   isOpen.value = false
+  engine.setSearchOpen(false)
   const target = (restoreFocusEl?.isConnected ? restoreFocusEl : null) ?? triggerRef.value
   restoreFocusEl = null
   pendingRestoreEl = target
@@ -178,6 +180,7 @@ function closeSearch(): void {
 
 function openHit(hit: SearchHitView): void {
   isOpen.value = false
+  engine.setSearchOpen(false)
   cancelCloseFocusRaf()
   restoreFocusEl = null
   pendingRestoreEl = null
@@ -331,11 +334,39 @@ const panelProps = computed<SearchPanelProps>(() => {
   }
 })
 
+function prewarmSearchPanel(): void {
+  if (typeof document !== 'undefined') {
+    const domTheme = document.documentElement.getAttribute('data-lec-theme')
+    const rtTheme = slotRuntime.activeTheme?.value
+    if (domTheme && rtTheme && domTheme !== rtTheme) return
+  }
+  slotRuntime.preload?.('SearchPanel')
+}
+
+const resolvedSearchPanel = computed(() =>
+  isOpen.value ? (slotRuntime.resolve?.('SearchPanel')?.component ?? null) : null,
+)
+
+watch(
+  [isOpen, resolvedSearchPanel],
+  async ([open, comp]) => {
+    if (!open || !comp) return
+    await nextTick()
+    if (!isOpen.value) return
+    const input = backdropRef.value?.querySelector<HTMLInputElement>('.sp-input, #lec-search-input, input')
+    if (input && typeof document !== 'undefined' && document.activeElement !== input) {
+      input.focus()
+    }
+  },
+  { flush: 'post' },
+)
+
 onMounted(() => {
   window.addEventListener('keydown', handleGlobalKeyDown)
 })
 
 onBeforeUnmount(() => {
+  engine.destroy()
   window.removeEventListener('keydown', handleGlobalKeyDown)
   if (revisionFrame && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(revisionFrame)
   cancelCloseFocusRaf()
@@ -352,6 +383,8 @@ onBeforeUnmount(() => {
       :aria-label="t('search.button')"
       :title="t('search.triggerHint')"
       @click="openSearch"
+      @pointerenter="prewarmSearchPanel"
+      @focus="prewarmSearchPanel"
     >
       <svg class="lec-search-ico" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />

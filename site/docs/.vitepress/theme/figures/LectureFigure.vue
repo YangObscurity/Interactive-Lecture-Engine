@@ -4,12 +4,11 @@
  * Receives pre-resolved, per-page serialized props compiled at build time from `figures.json`.
  * Delegates frame & caption chrome to `<LecSlot name="FigureFrame">`, keeping both skins distinct.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { withBase } from 'vitepress'
 import { useT } from '../../i18n/useT.ts'
 import type { ResolvedFigureMountProps } from '../../figures/types.ts'
 import { endBodyHydration } from '../core/bodyHydration'
-import { openUnifiedViewer, preloadViewer } from '../charts/modal'
 import { LecSlot } from '../slots'
 
 const props = defineProps<{
@@ -17,10 +16,42 @@ const props = defineProps<{
 }>()
 
 const { t } = useT()
+let modalModulePromise: Promise<typeof import('../charts/modal')> | null = null
+let modalPrewarmed = false
+let unmounted = false
+let openSeq = 0
+
+function loadModalModule(): Promise<typeof import('../charts/modal')> {
+  modalModulePromise ??= import('../charts/modal').catch((e: unknown) => {
+    modalModulePromise = null
+    throw e
+  })
+  return modalModulePromise
+}
+
+function prewarmFigureModal(ev?: Event): void {
+  if (modalPrewarmed || unmounted) return
+  if (ev) {
+    const target = ev.target as HTMLElement | null
+    if (!target?.closest?.('.chart-enlarge, .lec-fig-media')) return
+  }
+  modalPrewarmed = true
+  void loadModalModule()
+    .then((m) => {
+      if (!unmounted) m.preloadViewer()
+    })
+    .catch(() => {
+      modalPrewarmed = false
+    })
+}
+
 // the first mounted instance releases the body-hydration gate (index.ts); later calls are no-ops
 onMounted(() => {
   endBodyHydration()
-  preloadViewer()
+})
+onBeforeUnmount(() => {
+  unmounted = true
+  openSeq++
 })
 const rootEl = ref<HTMLElement | null>(null)
 
@@ -110,20 +141,27 @@ function openViewerAt(itemIndex: number, ev: Event): void {
   const targetEl = (ev.currentTarget as HTMLElement | null) ?? rootEl.value
   const item = items.value[itemIndex]
   if (!item) return
-  openUnifiedViewer(
-    {
-      kind: 'figure',
-      id: item.id,
-      title: viewerTitle(item),
-      src: withBase(item.src),
-      width: item.width,
-      height: item.height,
-      caption: item.caption,
-      sourceText: item.sourceText,
-      originalUrl: item.originalSrc ? withBase(item.originalSrc) : undefined,
-      originEl: targetEl,
+  const seq = ++openSeq
+  const slide = {
+    kind: 'figure' as const,
+    id: item.id,
+    title: viewerTitle(item),
+    src: withBase(item.src),
+    width: item.width,
+    height: item.height,
+    caption: item.caption,
+    sourceText: item.sourceText,
+    originalUrl: item.originalSrc ? withBase(item.originalSrc) : undefined,
+    originEl: targetEl,
+  }
+  void loadModalModule().then(
+    (m) => {
+      if (unmounted || seq !== openSeq) return
+      m.openUnifiedViewer(slide, targetEl)
     },
-    targetEl,
+    (e: unknown) => {
+      console.warn('[figure] failed to load modal viewer:', e)
+    },
   )
 }
 
@@ -153,6 +191,8 @@ function onFigureClick(ev: MouseEvent): void {
     :data-size="decoded.size"
     :data-float="decoded.float"
     @click="onFigureClick"
+    @pointerover="prewarmFigureModal"
+    @focusin="prewarmFigureModal"
   >
     <div class="lec-fig-grid" :style="{ '--fig-cols': String(Math.min(items.length, 3)) } as Record<string, string>">
       <div

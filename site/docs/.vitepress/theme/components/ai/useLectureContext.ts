@@ -11,6 +11,7 @@ import { useData, useRoute } from 'vitepress'
 import { getLocaleKeys } from '../../core/locales'
 import { normalisePath, parseLecture, splitLocale } from '../../core/route'
 import { currentLang, translate } from '../../../i18n/index.ts'
+import { aiState } from './aiState'
 
 export interface LectureMeta {
   lectureId: string
@@ -85,6 +86,8 @@ function acquireListeners(): void {
     updateActiveSection()
     window.addEventListener('scroll', handleScrollDebounced, { passive: true })
     document.addEventListener('selectionchange', handleSelectionChange)
+  } else if (!sharedCurrentSection.value) {
+    updateActiveSection()
   }
 }
 
@@ -172,14 +175,35 @@ export function useLectureContext() {
   }
 
   let routeTimer: ReturnType<typeof setTimeout> | null = null
+  let mounted = false
+  let holdingListeners = false
+
+  const syncListeners = (shouldHold: boolean) => {
+    if (shouldHold && !holdingListeners) {
+      holdingListeners = true
+      acquireListeners()
+    } else if (!shouldHold && holdingListeners) {
+      holdingListeners = false
+      releaseListeners()
+    }
+  }
 
   if (getCurrentInstance()) {
     onMounted(() => {
-      acquireListeners()
+      mounted = true
+      syncListeners(aiState.isOpen)
     })
 
+    watch(
+      () => aiState.isOpen,
+      (open) => {
+        if (mounted) syncListeners(open)
+      },
+    )
+
     onUnmounted(() => {
-      releaseListeners()
+      mounted = false
+      syncListeners(false)
       if (routeTimer !== null) {
         clearTimeout(routeTimer)
         routeTimer = null
@@ -193,7 +217,9 @@ export function useLectureContext() {
         sharedSelectedText.value = ''
         if (typeof window !== 'undefined') {
           if (routeTimer !== null) clearTimeout(routeTimer)
-          routeTimer = setTimeout(updateActiveSection, 300)
+          if (aiState.isOpen) {
+            routeTimer = setTimeout(updateActiveSection, 300)
+          }
         }
       },
     )

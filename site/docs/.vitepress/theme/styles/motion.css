@@ -178,8 +178,7 @@ html.lec-theme-switching body,
 html.lec-theme-switching .VPNavBar,
 html.lec-theme-switching .VPSidebar,
 html.lec-theme-switching .VPDoc,
-html.lec-theme-switching .lec-map-stage,
-html.lec-theme-switching .db-shell {
+html.lec-theme-switching .lec-map-stage {
   transition:
     background-color var(--lec-dur-fast) var(--lec-ease-in-out),
     color var(--lec-dur-fast) var(--lec-ease-in-out),

@@ -276,9 +276,10 @@ export function createProgressStore(deps: ProgressStoreDeps): ProgressStore {
   /** Persisting failed once (quota, private mode): from then on the state lives in memory only. */
   let storageBroken = false
   let seed: Map<string, ProgressRecord> = new Map()
-  let baseSeedData: SeedData | null = null
   /** Records given to `extendSeed`; they survive a reload of the build seed and are re-applied after it. */
   const extraSeed = new Map<string, ProgressRecord>()
+  /** Keys inserted into `seed` by `applyExtraSeed()`, so `resetBoundary` can strip extra-tier seeds without retaining raw `baseSeedData`. */
+  const appliedExtraSeedIds = new Set<string>()
   let ready = false
   let initialized = false
   let bootAwaitingSession = false
@@ -458,6 +459,7 @@ export function createProgressStore(deps: ProgressStoreDeps): ProgressStore {
     for (const [id, rec] of extraSeed) {
       if (seed.has(id) || state.server[id] || latestOp(id)) continue
       seed.set(id, rec)
+      appliedExtraSeedIds.add(id)
       added = true
     }
     return added
@@ -762,7 +764,6 @@ export function createProgressStore(deps: ProgressStoreDeps): ProgressStore {
 
       if (myEpoch !== epoch || myLoadSeq !== loadSeq) return
 
-      baseSeedData = seedDataRes
       const effectiveSession =
         latestSubSeq !== subSeqBefore && latestSubSession
           ? latestSubSession
@@ -770,12 +771,15 @@ export function createProgressStore(deps: ProgressStoreDeps): ProgressStore {
 
       refresh()
       applyIdentity(effectiveSession)
+      appliedExtraSeedIds.clear()
       seed = seedIndex(seedDataRes)
       applyExtraSeed()
       if (state.seedVersion !== null && state.seedVersion !== seedDataRes.version) {
         note(`seed version changed ${state.seedVersion} -> ${seedDataRes.version}`)
       }
       state.seedVersion = seedDataRes.version
+      // Drop raw seed array reference after indexing into `seed` Map.
+      seedDataRes = EMPTY_SEED
       importV1()
       persist()
       ready = true
@@ -839,7 +843,8 @@ export function createProgressStore(deps: ProgressStoreDeps): ProgressStore {
     invalidatePendingWork(opts.clearLoading ? { clearLoading: true } : undefined)
     loadSeq++
     extraSeed.clear()
-    seed = baseSeedData ? seedIndex(baseSeedData) : new Map()
+    for (const id of appliedExtraSeedIds) seed.delete(id)
+    appliedExtraSeedIds.clear()
     unfilteredGet = null
     if (opts.clearData === 'all') {
       latestSubSession = null

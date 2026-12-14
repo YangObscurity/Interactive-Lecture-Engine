@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createLifecycle } from '../../docs/.vitepress/theme/core/lifecycle'
+import { reclamationManager } from '../../docs/.vitepress/theme/core/reclamation'
 import type { AppFeature, PageContext, PageFeature } from '../../docs/.vitepress/theme/core/types'
 
 function deferred<T = void>() {
@@ -159,5 +160,20 @@ describe('createLifecycle', () => {
     expect(lc.state().appFeatures).toEqual(['cites'])
     lc.destroy()
     expect(sig?.aborted).toBe(true)
+  })
+
+  it('notifies reclamationManager.onRouteLeave only when leaving a previous page', async () => {
+    const spy = vi.spyOn(reclamationManager, 'onRouteLeave')
+    try {
+      const lc = createLifecycle([], [], silent)
+      await lc.enter('/mea/L01.html')
+      expect(spy).not.toHaveBeenCalled()
+      await lc.enter('/dashboard')
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenCalledWith('/mea/L01', '/dashboard')
+      lc.destroy()
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

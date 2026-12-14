@@ -7,12 +7,13 @@
  * graph). The build already bounded it by the page's own tier, so a page only ever lists what a reader of that page
  * may read; nothing is fetched here. A panel without entries is not rendered, nor is the section when all are empty.
  */
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useData, useRoute, withBase } from 'vitepress'
 import { useT } from '../../i18n/useT.ts'
 import type { MessageKey } from '../../i18n/index.ts'
 import type { ConceptPanels } from '../../concepts/graph'
 import type { RelationRole } from '../../concepts/related'
+import { endBodyHydration } from '../core/bodyHydration'
 
 const { t } = useT()
 const { frontmatter } = useData()
@@ -48,6 +49,10 @@ const panels = computed<ConceptPanels>(() => {
 const hasAny = computed(
   () => panels.value.related.length > 0 || panels.value.backlinks.length > 0 || panels.value.lectures.length > 0,
 )
+
+onMounted(() => {
+  endBodyHydration()
+})
 </script>
 
 <template>

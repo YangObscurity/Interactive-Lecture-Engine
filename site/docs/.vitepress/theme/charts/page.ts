@@ -17,7 +17,6 @@ import { CHARTS_SETTLED_EVENT } from '../core/lifecycle'
 import { currentLang, translate } from '../../i18n/index.ts'
 import type { ChartsSettledDetail as CoreSettledDetail } from '../core/lifecycle'
 import { extractMermaidCode, injectSource, showError } from './dom'
-import { closeModal, modalOrigin, openChartModal, preloadViewer } from './modal'
 import { ChartRegistry } from './registry'
 import type { Renderer } from './renderers/types'
 import type { InlineMermaidConfig } from './scan'
@@ -54,8 +53,48 @@ export interface ChartsDeps {
 // ---------------------------------------------------------------------------------------------
 
 let generationSeq = 0
+let pendingExpandSeq = 0
+let modalModulePromise: Promise<typeof import('./modal')> | null = null
 const liveGenerations = new Set<number>()
 const claimOwner = new WeakMap<Element, number>()
+
+export interface ActiveModalHooks {
+  isModalOpen(): boolean
+  closeModal(): void
+  modalOrigin(): HTMLElement | null
+}
+
+const MODAL_HOOKS_SYM = Symbol.for('lecture.charts.modalHooks')
+
+function activeModalHooks(): ActiveModalHooks | null {
+  return ((globalThis as Record<symbol, ActiveModalHooks | undefined>)[MODAL_HOOKS_SYM]) ?? null
+}
+
+/** Synchronous modal state checks that never load `./modal` if no modal was ever opened. */
+export function isActiveModalOpen(): boolean {
+  return activeModalHooks()?.isModalOpen() ?? false
+}
+
+export function closeActiveModal(): void {
+  const hooks = activeModalHooks()
+  if (hooks) {
+    hooks.closeModal()
+  } else if (typeof document !== 'undefined') {
+    document.documentElement.classList.remove('chart-modal-open')
+  }
+}
+
+export function activeModalOrigin(): HTMLElement | null {
+  return activeModalHooks()?.modalOrigin() ?? null
+}
+
+function loadModalModule(): Promise<typeof import('./modal')> {
+  modalModulePromise ??= import('./modal').catch((e: unknown) => {
+    modalModulePromise = null
+    throw e
+  })
+  return modalModulePromise
+}
 
 export interface ChartsStats {
   generation: number
@@ -184,8 +223,8 @@ export class PageCharts {
   private async runPass(gen: number, signal: AbortSignal): Promise<void> {
     const started = now()
     // a modal left open by a previous page whose figure is gone: close it before scanning
-    const origin = modalOrigin()
-    if (origin && !origin.isConnected) closeModal()
+    const origin = activeModalOrigin()
+    if (origin && !origin.isConnected) closeActiveModal()
 
     // ---- synchronous claim (before the first await) ----
     const hooks = this.hooks(gen)
@@ -200,8 +239,8 @@ export class PageCharts {
     }
     setDone(false)
     this.registry.add('modal', () => {
-      const o = modalOrigin()
-      if (o && (o === this.root || (this.root as Node).contains?.(o))) closeModal()
+      const o = activeModalOrigin()
+      if (o && (o === this.root || (this.root as Node).contains?.(o))) closeActiveModal()
     })
     this.watchTheme(signal)
 
@@ -379,8 +418,36 @@ export class PageCharts {
   private bindTools(fig: HTMLElement, signal: AbortSignal): void {
     if (this.toolsBoundFor.get(fig) === signal) return
     this.toolsBoundFor.set(fig, signal)
-    preloadViewer()
-    attachTools(fig, signal, { expand: (f, opener) => openChartModal(f, opener) })
+    let prewarmed = false
+    const prewarm = (ev: Event) => {
+      if (prewarmed || signal.aborted || this.destroyed) return
+      const target = ev.target as HTMLElement | null
+      if (!target?.closest?.('.chart-enlarge, [data-act="expand"]')) return
+      prewarmed = true
+      void loadModalModule()
+        .then((m) => {
+          if (!signal.aborted && !this.destroyed) m.preloadViewer()
+        })
+        .catch(() => {
+          prewarmed = false
+        })
+    }
+    fig.addEventListener('pointerover', prewarm, { signal })
+    fig.addEventListener('focusin', prewarm, { signal })
+    attachTools(fig, signal, {
+      expand: (f, opener) => {
+        const expandSeq = ++pendingExpandSeq
+        void loadModalModule().then(
+          (m) => {
+            if (signal.aborted || this.destroyed || expandSeq !== pendingExpandSeq) return
+            m.openChartModal(f, opener)
+          },
+          (e: unknown) => {
+            console.warn('[chart] failed to load modal viewer:', e)
+          },
+        )
+      },
+    })
   }
 
   /** Page-scoped dark/light & skin watcher: re-render this page's charts (V1: 80 ms debounce, FE-030). */
@@ -455,6 +522,8 @@ export class PageCharts {
 /** Test seam. */
 export function __resetPageStateForTests(): void {
   generationSeq = 0
+  pendingExpandSeq = 0
+  modalModulePromise = null
   liveGenerations.clear()
   currentPage = null
   stats.generation = 0

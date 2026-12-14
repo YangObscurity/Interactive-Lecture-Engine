@@ -17,7 +17,8 @@ import { isCurriculumSlice, mergeCurriculum } from '../../curriculum/split'
 import type { CurriculumSlice } from '../../curriculum/split'
 import { fetchTierJson, tierUrl } from '../access/resolve'
 import type { AccessDeps, AccessResult } from '../access/resolve'
-import { accessDeps, getAccess } from '../access/store'
+import { accessDeps, accessVersion, getAccess } from '../access/store'
+import { ReclaimablePool, reclamationManager, POOL_DEFAULTS, type ReclaimableAdapter, type TrimMode } from '../core/reclamation'
 
 export interface CurriculumDeps {
   /** The inline data of every locale bucket (the data loader chunk). */
@@ -59,10 +60,8 @@ export async function loadCurriculumWith(deps: CurriculumDeps, locale: string): 
   return mergeCurriculum(inline, slices)
 }
 
-import { data as inlineData } from './curriculum.data.mts'
-
 const realDeps: CurriculumDeps = {
-  inline: () => Promise.resolve(inlineData),
+  inline: () => import('./curriculum.data.mts').then((m) => m.data),
   access: () => getAccess(),
   http: () => accessDeps(),
 }
@@ -70,14 +69,113 @@ const realDeps: CurriculumDeps = {
 export const loadInlineCurriculum = (locale: string = 'root'): Promise<CurriculumData> => inlineOf(realDeps, locale)
 export const loadCurriculumSlices = (locale: string = 'root'): Promise<CurriculumSlice[]> => slicesOf(realDeps, locale)
 
-const merged = new Map<string, { access: AccessResult; promise: Promise<CurriculumData> }>()
+interface CachedCurriculumEntry {
+  access: AccessResult
+  data: CurriculumData
+}
 
-/** Merged curriculum of `locale` for the current access resolution (cached per resolution and locale). */
+function estimateCurriculumBytes(data: CurriculumData): number {
+  try {
+    return JSON.stringify(data).length * 2
+  } catch {
+    return (data.groups.length + data.edges.length) * 256
+  }
+}
+
+const curriculumPool = new ReclaimablePool<string, CachedCurriculumEntry>({
+  id: 'curriculum',
+  maxEntries: POOL_DEFAULTS.curriculum.maxEntries,
+  sizeOf: (entry) => estimateCurriculumBytes(entry.data),
+})
+const inflightCurriculum = new Map<string, { access: AccessResult; promise: Promise<CurriculumData> }>()
+
+let lastAccessVersionSeen = accessVersion()
+let clearGeneration = 0
+curriculumPool.setAccessEpoch(lastAccessVersionSeen)
+
+function purgeOtherEpochs(epoch: number): number {
+  const prefix = `${epoch}::`
+  let evicted = 0
+  for (const k of [...curriculumPool.keys()]) {
+    if (!k.startsWith(prefix) && curriculumPool.evict(k, 'access')) {
+      evicted++
+    }
+  }
+  let droppedInflight = false
+  for (const k of [...inflightCurriculum.keys()]) {
+    if (!k.startsWith(prefix)) {
+      inflightCurriculum.delete(k)
+      droppedInflight = true
+    }
+  }
+  if (droppedInflight) clearGeneration++
+  return evicted
+}
+
+function syncAccessEpoch(epoch: number): void {
+  if (epoch !== lastAccessVersionSeen) {
+    lastAccessVersionSeen = epoch
+    curriculumPool.setAccessEpoch(epoch)
+    purgeOtherEpochs(epoch)
+  }
+}
+
+const curriculumReclaimAdapter: ReclaimableAdapter = {
+  id: 'curriculum',
+  stats: () => curriculumPool.stats(),
+  trim(mode: TrimMode): number {
+    if (mode === 'all' || mode === 'access') {
+      clearGeneration++
+      inflightCurriculum.clear()
+      return curriculumPool.clear(mode === 'access' ? 'access' : 'trim')
+    }
+    return curriculumPool.pruneExpired()
+  },
+  onAccessChange(nextAccessEpoch: number): void {
+    lastAccessVersionSeen = accessVersion()
+    curriculumPool.setAccessEpoch(nextAccessEpoch)
+    purgeOtherEpochs(nextAccessEpoch)
+  },
+}
+reclamationManager.register(curriculumReclaimAdapter)
+
+/** Merged curriculum of `locale` for the current access resolution (cached per epoch and locale in bounded LRU). */
 export async function loadCurriculum(locale: string = 'root'): Promise<CurriculumData> {
   const access = await getAccess()
-  const hit = merged.get(locale)
-  if (hit && hit.access === access) return hit.promise
+  const epoch = accessVersion()
+  syncAccessEpoch(epoch)
+
+  const key = `${epoch}::${locale}`
+  const hit = curriculumPool.get(key)
+  if (hit) {
+    if (hit.access === access) return hit.data
+    curriculumPool.evict(key, 'access')
+  }
+
+  const pending = inflightCurriculum.get(key)
+  if (pending && pending.access === access) return pending.promise
+
+  const startGen = clearGeneration
   const promise = loadCurriculumWith({ ...realDeps, access: () => Promise.resolve(access) }, locale)
-  merged.set(locale, { access, promise })
+    .then((data) => {
+      if (clearGeneration === startGen && accessVersion() === epoch) {
+        curriculumPool.set(key, { access, data })
+      }
+      return data
+    })
+    .finally(() => {
+      if (inflightCurriculum.get(key)?.promise === promise) {
+        inflightCurriculum.delete(key)
+      }
+    })
+  inflightCurriculum.set(key, { access, promise })
   return promise
+}
+
+export function __resetCurriculumCacheForTests(): void {
+  clearGeneration++
+  inflightCurriculum.clear()
+  curriculumPool.clear('trim')
+  lastAccessVersionSeen = accessVersion()
+  curriculumPool.setAccessEpoch(lastAccessVersionSeen)
 }

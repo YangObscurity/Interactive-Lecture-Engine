@@ -17,8 +17,7 @@ import type { AppFeature, PageContext, PageFeature } from '../core/types'
 import { registerDebugPanel } from '../debug/registry'
 import { waitForChartFonts } from './fonts'
 import { mountFigureFrame } from './frameSlot'
-import { closeModal, isModalOpen } from './modal'
-import { CHARTS_SETTLED_EVENT, PageCharts, describeFigures, getCurrentPage, stats } from './page'
+import { CHARTS_SETTLED_EVENT, PageCharts, closeActiveModal, describeFigures, getCurrentPage, isActiveModalOpen, stats } from './page'
 import type { ChartsDeps } from './page'
 import { installPrintBus } from './print'
 import { liveCounts } from './registry'
@@ -55,7 +54,7 @@ export function mountCharts(ctx: PageContext, overrides: Partial<ChartsDeps> = {
   installPrintBus()
   const page = new PageCharts(ctx.path, ctx.signal, { ...deps, ...overrides })
   ctx.defer(() => {
-    closeModal()
+    closeActiveModal()
     page.destroy()
   })
   return page.run()
@@ -83,7 +82,7 @@ registerDebugPanel('charts', {
     page: getCurrentPage()?.registry.counts() ?? {},
     figures: typeof document !== 'undefined' ? describeFigures() : null,
     sidecarCache: sidecar.size,
-    modalOpen: isModalOpen(),
+    modalOpen: isActiveModalOpen(),
   }),
   actions: {
     rerenderAll: () => getCurrentPage()?.rerender() ?? null,

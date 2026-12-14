@@ -54,6 +54,27 @@ const GroupIndex = defineAsyncComponent(() => {
     throw e
   })
 })
+const ConceptHeaderBar = defineAsyncComponent(() => {
+  if (typeof window !== 'undefined' && !initialHydrationPassed) beginBodyHydration()
+  return import('./components/ConceptHeaderBar.vue').catch((e) => {
+    endBodyHydration()
+    throw e
+  })
+})
+const ConceptRelatedFooter = defineAsyncComponent(() => {
+  if (typeof window !== 'undefined' && !initialHydrationPassed) beginBodyHydration()
+  return import('./components/ConceptRelatedFooter.vue').catch((e) => {
+    endBodyHydration()
+    throw e
+  })
+})
+const LectureProgressCard = defineAsyncComponent(() => {
+  if (typeof window !== 'undefined' && !initialHydrationPassed) beginBodyHydration()
+  return import('./components/ai/LectureProgressCard.vue').catch((e) => {
+    endBodyHydration()
+    throw e
+  })
+})
 import ReadingModeToggle from './components/ReadingModeToggle.vue'
 import ReaderSettingsPanel from './components/ReaderSettingsPanel.vue'
 import LectureExportButton from './components/LectureExportButton.vue'
@@ -65,17 +86,16 @@ import NavCourseMenuHost from './components/NavCourseMenuHost.vue'
 import NotFound from './components/NotFound.vue'
 import AiSidebar from './components/ai/AiSidebar.vue'
 import SelectionToolbar from './components/ai/SelectionToolbar.vue'
-import LectureProgressCard from './components/ai/LectureProgressCard.vue'
-import ConceptHeaderBar from './components/ConceptHeaderBar.vue'
-import ConceptRelatedFooter from './components/ConceptRelatedFooter.vue'
 import { companionRuntime, configureCompanion } from './components/ai/companionRuntime'
 import { currentSession, getSession, subscribeSession } from './auth/session'
 import { exposeDebug, registerDebugPanel } from './debug/registry'
 import { registerThemeDebugPanel } from './tokens/debugPanel'
 import { setLocaleKeys, localeKeysOf } from './core/locales'
-import { parseLecture } from './core/route'
+import { reclamationAppFeature } from './core/reclamation'
+import { normalisePath, parseLecture, splitLocale } from './core/route'
 import { setReaderLang } from './core/readerLang'
-import { getRootLang, normalizeLang, setRootLang } from '../i18n/index.ts'
+import { DEFAULT_ROOT_LANG, getRootLang, normalizeLang, setRootLang, type LangCode } from '../i18n/index.ts'
+import { ensureDashboardLocaleLoaded, ensureLocaleLoaded } from '../i18n/loader.ts'
 import { configureProgress, matchesTempGroupContext, progressRuntime, progressStore, registerProgressDebugPanel, setTempGroupResolver } from './progress/progressStore'
 import { startNotionBridge } from './progress/notionBridge'
 import { buildSeed } from './progress/seed'
@@ -88,6 +108,12 @@ let progressStarted = false
 export default {
   extends: DefaultTheme,
   Layout() {
+    const route = useRoute()
+    const { frontmatter, site } = useData()
+    const isConceptRoute = () =>
+      Boolean(frontmatter.value?.conceptSlug) || /(?:^|\/)concepts\/[^/]+/.test(route.path)
+    const isLectureRoute = () =>
+      parseLecture(route.path, site.value.base || '/', localeKeysOf(site.value.locales)) !== null
     return h(DefaultTheme.Layout, null, {
       'nav-bar-content-after': () => [
         h(LangSwitch),
@@ -97,20 +123,92 @@ export default {
         h(ReaderSettingsPanel),
       ],
       'nav-screen-content-after': () => [h(LangSwitch, { screen: true }), h(DashboardLink, { screen: true })],
-      'doc-before': () => [h(LangHint), h(LectureTitleHost), h(ConceptHeaderBar)],
+      'doc-before': () => [
+        h(LangHint),
+        h(LectureTitleHost),
+        ...(isConceptRoute() ? [h(ConceptHeaderBar)] : []),
+      ],
       'layout-bottom': () => (companionRuntime().enabled ? [h(AiSidebar), h(SelectionToolbar)] : null),
-      'doc-after': () => [h(LectureProgressCard), h(ConceptRelatedFooter)],
+      'doc-after': () => [
+        ...(isLectureRoute() ? [h(LectureProgressCard)] : []),
+        ...(isConceptRoute() ? [h(ConceptRelatedFooter)] : []),
+      ],
       // S6Y F6 (audit-spec #15): the engine's own, localized 404 instead of VitePress' English default
       'not-found': () => h(NotFound)
     })
   },
   // 首页与组内页都用组件渲染，数据来自 themeConfig.groups（groups.mts 单一来源）
-  enhanceApp({ app, siteData }) {
+  async enhanceApp({ app, router, siteData }) {
     // P2d: tell client code which locales exist (storage keys ignore the prefix) and which language `/` is in
     // (translate() falls back to it). Runs on the server render as well, before any component.
-    setLocaleKeys(localeKeysOf(siteData.value.locales))
+    const localeKeys = localeKeysOf(siteData.value.locales)
+    setLocaleKeys(localeKeys)
     const rootLang = normalizeLang(siteData.value.locales?.root?.lang ?? siteData.value.lang)
     if (rootLang) setRootLang(rootLang)
+
+    const resolveLangForPath = (rawPath: string, useDocLangFallback: boolean): LangCode => {
+      let pathname = rawPath || '/'
+      try {
+        pathname = new URL(rawPath, 'http://a.com').pathname
+      } catch {
+        pathname = rawPath.split(/[?#]/, 1)[0] || '/'
+      }
+      const norm = normalisePath(pathname, siteData.value.base || '/')
+      const { locale } = splitLocale(norm, localeKeys)
+      if (locale) {
+        const locLang = normalizeLang(
+          (siteData.value.locales as Record<string, { lang?: string } | undefined> | undefined)?.[locale]?.lang ?? locale
+        )
+        if (locLang) return locLang
+      }
+      if (useDocLangFallback && typeof document !== 'undefined') {
+        const docLang = normalizeLang(document.documentElement?.lang)
+        if (docLang) return docLang
+      }
+      return rootLang ?? DEFAULT_ROOT_LANG
+    }
+
+    const isDashboardPath = (rawPath: string): boolean => {
+      let pathname = rawPath || '/'
+      try {
+        pathname = new URL(rawPath, 'http://a.com').pathname
+      } catch {
+        pathname = rawPath.split(/[?#]/, 1)[0] || '/'
+      }
+      const norm = normalisePath(pathname, siteData.value.base || '/')
+      const clean = splitLocale(norm, localeKeys).path
+      return clean === '/dashboard' || clean.startsWith('/dashboard/')
+    }
+
+    if (typeof window !== 'undefined') {
+      const loadLocaleSafe = async (targetLang: LangCode, dashboard: boolean): Promise<void> => {
+        try {
+          await ensureLocaleLoaded(targetLang)
+        } catch (err) {
+          console.warn('[i18n] core locale load failed; falling back to root dictionary:', targetLang, err)
+        }
+        if (dashboard) {
+          try {
+            await ensureDashboardLocaleLoaded(targetLang)
+          } catch (err) {
+            console.warn('[i18n] dashboard locale load failed; DashboardPage will show retry state if unavailable:', targetLang, err)
+          }
+        }
+      }
+
+      const initialLang = resolveLangForPath(window.location.pathname, true)
+      await loadLocaleSafe(initialLang, isDashboardPath(window.location.pathname))
+
+      const prevBeforeRouteChange = router.onBeforeRouteChange
+      router.onBeforeRouteChange = async (to) => {
+        if (prevBeforeRouteChange) {
+          const res = await prevBeforeRouteChange(to)
+          if (res === false) return false
+        }
+        const nextLang = resolveLangForPath(to, false)
+        await loadLocaleSafe(nextLang, isDashboardPath(to))
+      }
+    }
     // P3b: the access store learns the inline site data; nothing is requested or merged before the theme mounts
     configureAccess({ siteData, withBase })
     configureConceptsRuntime({ base: siteData.value.base || '/', siteData: () => siteData.value })
@@ -156,7 +254,7 @@ export default {
     }
     const lc = createLifecycle(
       [readingModeFeature, readingProgressFeature, chartsFeature, quizFeature, figureXrefsFeature, conceptsFeature, codeHeaderFeature, routeTransitionFeature],
-      [citesFeature, mathCopyFeature, codeCopyFeature, chartsAppFeature]
+      [citesFeature, mathCopyFeature, codeCopyFeature, chartsAppFeature, reclamationAppFeature]
     )
     const unregister = registerDebugPanel('lifecycle', {
       describe: () => lc.state(),
