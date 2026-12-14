@@ -150,7 +150,10 @@ export function createSidecarLoader(opts: SidecarLoaderOptions = {}): SidecarLoa
       }
       syncAccessEpoch()
       if (lastAccessVersionSeen !== startVer && !retried) {
-        return fetchOnce(lecture, cacheKeyOf(lecture), true)
+        const retryKey = cacheKeyOf(lecture)
+        const hit = pool.get(retryKey)
+        if (hit) return hit
+        return startFetch(lecture, retryKey, true)
       }
       if (clearGeneration !== startGen || lastAccessVersionSeen !== startVer) {
         return null
@@ -163,6 +166,16 @@ export function createSidecarLoader(opts: SidecarLoaderOptions = {}): SidecarLoa
     }
   }
 
+  function startFetch(lecture: string, cacheKey: string, retried: boolean): Promise<SidecarData | null> {
+    const pending = inflight.get(cacheKey)
+    if (pending) return pending
+    const p = fetchOnce(lecture, cacheKey, retried).finally(() => {
+      if (inflight.get(cacheKey) === p) inflight.delete(cacheKey)
+    })
+    inflight.set(cacheKey, p)
+    return p
+  }
+
   return {
     url,
     load(lecture) {
@@ -170,13 +183,7 @@ export function createSidecarLoader(opts: SidecarLoaderOptions = {}): SidecarLoa
       const cacheKey = cacheKeyOf(lecture)
       const hit = pool.get(cacheKey)
       if (hit) return Promise.resolve(hit)
-      const pending = inflight.get(cacheKey)
-      if (pending) return pending
-      const p = fetchOnce(lecture, cacheKey).finally(() => {
-        if (inflight.get(cacheKey) === p) inflight.delete(cacheKey)
-      })
-      inflight.set(cacheKey, p)
-      return p
+      return startFetch(lecture, cacheKey, false)
     },
     has(lecture) {
       syncAccessEpoch()

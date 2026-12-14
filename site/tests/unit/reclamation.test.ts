@@ -479,12 +479,67 @@ describe('neonRepository LocalStorageAdapter memoryFallback discipline', () => {
     await repo.appendMessage({ id: 'm3', session_id: 'new-s3', role: 'user', content: 'recovered-msg' })
     expect(repo.memoryStats()).toEqual({ entries: 0, approxBytes: 0 })
     expect(localStorage.getItem(msgKey)).toContain('recovered-msg')
+
+    // clearLocalCache() removes AI session/message/checklist/legacy keys while preserving shared-prefix progress keys
+    localStorage.setItem('test_neon_session_lec_new-s3', 'g01-l03')
+    localStorage.setItem('test_neon_checklist_g01-l03', JSON.stringify([{ id: 'chk-1', lecture_id: 'g01-l03' }]))
+    localStorage.setItem('test_neon_chk_lec_chk-1', 'g01-l03')
+    localStorage.setItem('tutorial_ai_sessions_g01-l03', '[]')
+    localStorage.setItem('tutorial_ai_messages_old-legacy', '[]')
+    localStorage.setItem('test_neon_progress_all_map', JSON.stringify({ 'g01-l03': { status: 'completed' } }))
+    localStorage.setItem('test_neon_tut_graph_ver', 'v-keep')
+
+    let resolveInflightSessions: (res: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveInflightSessions = resolve
+          }),
+      ),
+    )
+    const inflightStale = repo.getSessions('g01-l03')
+    const removed = repo.clearLocalCache()
+    expect(removed).toBeGreaterThanOrEqual(7)
+    expect(localStorage.getItem('test_neon_sessions_g01-l03')).toBeNull()
+    expect(localStorage.getItem(msgKey)).toBeNull()
+    expect(localStorage.getItem('test_neon_session_lec_new-s3')).toBeNull()
+    expect(localStorage.getItem('test_neon_checklist_g01-l03')).toBeNull()
+    expect(localStorage.getItem('test_neon_chk_lec_chk-1')).toBeNull()
+    expect(localStorage.getItem('tutorial_ai_sessions_g01-l03')).toBeNull()
+    expect(localStorage.getItem('tutorial_ai_messages_old-legacy')).toBeNull()
+    expect(localStorage.getItem('test_neon_progress_all_map')).toContain('completed')
+    expect(localStorage.getItem('test_neon_tut_graph_ver')).toBe('v-keep')
+
+    // Pre-switch inflight revalidation must NOT write stale user data back into localStorage
+    resolveInflightSessions(
+      new Response(
+        JSON.stringify([
+          {
+            id: 'stale-s-after-clear',
+            lecture_id: 'g01-l03',
+            group_id: 'g01',
+            title: 'Stale',
+            is_archived: false,
+            created_at: '2026-01-01T00:00:00.000Z',
+            updated_at: '2026-01-01T00:00:00.000Z',
+          },
+        ]),
+        { status: 200 },
+      ),
+    )
+    expect(await inflightStale).toEqual([])
+    expect(localStorage.getItem('test_neon_sessions_g01-l03')).toBeNull()
   })
 })
 
 describe('sessionStore LRU cap 50 & auth owner switch cleanup', () => {
   it('keeps persisted identity past LRU 50 eviction, preserves sessions on onAccessChange, and cancels stale loads on owner switch', async () => {
     let createCalls = 0
+    let clearLocalCacheCalls = 0
+    const seenSessionSkipCache: Array<boolean | undefined> = []
+    const seenMessageSkipCache: Array<boolean | undefined> = []
     let resolveDelayedSessions: (list: Array<{
       id: string
       lecture_id: string
@@ -500,8 +555,10 @@ describe('sessionStore LRU cap 50 & auth owner switch cleanup', () => {
       memoryStats(): { entries: number; approxBytes: number }
       clearMemoryFallback(): number
       trimMemoryFallback(maxKeep?: number): number
+      clearLocalCache(): number
     } = {
-      getSessions: async () => {
+      getSessions: async (_lectureId, opts) => {
+        seenSessionSkipCache.push(opts?.skipCache)
         if (delayNextGetSessions) {
           delayNextGetSessions = false
           return new Promise((resolve) => {
@@ -533,7 +590,10 @@ describe('sessionStore LRU cap 50 & auth owner switch cleanup', () => {
         }
       },
       updateSessionTitle: async () => true,
-      getMessages: async () => [],
+      getMessages: async (_sessionId, opts) => {
+        seenMessageSkipCache.push(opts?.skipCache)
+        return []
+      },
       appendMessage: async (p) => ({
         id: p.id || 'm',
         session_id: p.session_id,
@@ -549,6 +609,10 @@ describe('sessionStore LRU cap 50 & auth owner switch cleanup', () => {
       memoryStats: () => ({ entries: 0, approxBytes: 0 }),
       clearMemoryFallback: () => 0,
       trimMemoryFallback: () => 0,
+      clearLocalCache: () => {
+        clearLocalCacheCalls += 1
+        return 1
+      },
     }
 
     const sessionSubs = new Set<(s: SessionState) => void>()
@@ -628,5 +692,94 @@ describe('sessionStore LRU cap 50 & auth owner switch cleanup', () => {
     expect(staleRes.sessionId).toBe('')
     expect(store.sessions.value).toEqual([])
     expect(store.activeSessionId.value).toBe('')
+    expect(clearLocalCacheCalls).toBe(1)
+
+    // Reload immediately after owner switch uses skipCache: true, then returns to normal SWR on subsequent loads
+    seenSessionSkipCache.length = 0
+    seenMessageSkipCache.length = 0
+    await store.loadForLecture('mea-l01')
+    expect(seenSessionSkipCache[0]).toBe(true)
+    expect(seenMessageSkipCache[0]).toBe(true)
+    await store.loadForLecture('mea-l01')
+    expect(seenSessionSkipCache[1]).toBeUndefined()
+    expect(seenMessageSkipCache[1]).toBeUndefined()
+  })
+
+  it('clears early pre-auth session state and skips SWR cache when transitioning from unknown to concrete owner', async () => {
+    let clearLocalCacheCalls = 0
+    const seenSkipCache: Array<boolean | undefined> = []
+    const sessionSubs = new Set<(s: SessionState) => void>()
+
+    const repo: SessionRepoLike = {
+      getSessions: async (_lec, opts) => {
+        seenSkipCache.push(opts?.skipCache)
+        return [
+          {
+            id: 'pre-auth-sess',
+            lecture_id: 'mea-l01',
+            group_id: 'mea',
+            title: 'Pre-auth',
+            is_archived: false,
+            created_at: '2026-01-01T00:00:00.000Z',
+            updated_at: '2026-01-01T00:00:00.000Z',
+          },
+        ]
+      },
+      createSession: async (p) => ({
+        id: p.id || 's',
+        lecture_id: p.lecture_id,
+        group_id: p.group_id,
+        title: p.title || 't',
+        is_archived: false,
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:00.000Z',
+      }),
+      updateSessionTitle: async () => true,
+      getMessages: async () => [],
+      appendMessage: async (p) => ({
+        id: p.id || 'm',
+        session_id: p.session_id,
+        role: p.role,
+        content: p.content,
+        selected_context: p.selected_context ?? null,
+        model: 'test',
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        created_at: '2026-01-01T00:00:00.000Z',
+      }),
+      clearSessions: async () => true,
+      clearLocalCache: () => {
+        clearLocalCacheCalls += 1
+        return 1
+      },
+    }
+
+    const store = createSessionStore(repo, {
+      purgeOnFirstLoad: false,
+      registerPool: false,
+      subscribeSession: (l) => {
+        sessionSubs.add(l)
+        return () => sessionSubs.delete(l)
+      },
+      getInitialSession: () => ({ status: 'unknown' }),
+    })
+
+    // Sidebar loads while session status is still unknown
+    await store.loadForLecture('mea-l01')
+    expect(store.activeSessionId.value).toBe('pre-auth-sess')
+    expect(clearLocalCacheCalls).toBe(0)
+
+    // Auth settles to concrete user bob -> must treat pre-auth activity as owner transition
+    const beforeVer = store.ownerSwitchVersion.value
+    for (const l of sessionSubs) {
+      l({ status: 'authenticated', user: { id: 'bob', name: null, email: null }, roles: [], groups: [], logoutUrl: null })
+    }
+    expect(store.ownerSwitchVersion.value).toBe(beforeVer + 1)
+    expect(clearLocalCacheCalls).toBe(1)
+    expect(store.activeSessionId.value).toBe('')
+    expect(store.sessions.value).toEqual([])
+
+    await store.loadForLecture('mea-l01')
+    expect(seenSkipCache).toEqual([undefined, true])
   })
 })

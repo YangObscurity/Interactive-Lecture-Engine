@@ -439,6 +439,7 @@ class ApiHttpClient {
 export class NeonRepository {
   private storage: LocalStorageAdapter
   private client: ApiHttpClient
+  private cacheEpoch = 0
   /** localStorage 键前缀（与 LocalStorageAdapter 一致，供 getAllSessions 跨前缀扫描） */
   public readonly storagePrefix: string
 
@@ -469,6 +470,51 @@ export class NeonRepository {
   /** 按空闲配额裁剪内存兜底缓存，防止持久化异常下无界增长 */
   public trimMemoryFallback(maxKeep = 16): number {
     return this.storage.trimMemoryFallback(maxKeep)
+  }
+
+  /**
+   * 账号身份切换时清空 AI 会话/消息/考点本地缓存，避免短暂闪现上一位用户的 SWR 数据。
+   * 注意：不触及共用 `neonPrefix` 下的学习进度键（`progress_*` / `progress_all_map` / `tut_graph_ver`）。
+   */
+  public clearLocalCache(): number {
+    this.cacheEpoch += 1
+    let removed = 0
+    const aiPrefixes = [
+      STORAGE_SUBKEYS.sessionsPrefix,
+      STORAGE_SUBKEYS.sessionLecturePrefix,
+      STORAGE_SUBKEYS.messagesPrefix,
+      'checklist_',
+      'chk_lec_',
+    ]
+    for (const k of this.storage.keys()) {
+      if (aiPrefixes.some((p) => k.startsWith(p))) {
+        this.storage.remove(k)
+        removed += 1
+      }
+    }
+    if (this.isClient()) {
+      const legacyPrefixes = [
+        STORAGE_KEYS_LEGACY.tutorialAiSessionsPrefix,
+        STORAGE_KEYS_LEGACY.tutorialAiMessagesPrefix,
+      ]
+      try {
+        const legacyKeys: string[] = []
+        for (let i = 0; i < window.localStorage.length; i++) {
+          const rawKey = window.localStorage.key(i)
+          if (rawKey && legacyPrefixes.some((p) => rawKey.startsWith(p))) {
+            legacyKeys.push(rawKey)
+          }
+        }
+        for (const rawKey of legacyKeys) {
+          window.localStorage.removeItem(rawKey)
+          removed += 1
+        }
+      } catch {
+        // 忽略本地存储清理异常
+      }
+    }
+    removed += this.storage.clearMemoryFallback()
+    return removed
   }
 
   // ----------------------------------------------------------------------------
@@ -608,11 +654,15 @@ export class NeonRepository {
       }
     }
 
+    const startEpoch = this.cacheEpoch
     const revalidate = async (): Promise<AiSession[]> => {
       const remote = await this.client.request<AiSession[]>(
         `${DB_ROUTES.sessions}?lecture_id=${encodeURIComponent(lectureId)}`,
         { method: 'GET' }
       )
+      if (this.cacheEpoch !== startEpoch) {
+        return []
+      }
       if (remote && Array.isArray(remote)) {
         const validRemote = remote.filter((s) => s && typeof s.id === 'string')
         this.storage.set(key, validRemote)
@@ -624,7 +674,7 @@ export class NeonRepository {
         }
         return validRemote
       }
-      return validCached || []
+      return options?.skipCache ? [] : validCached || []
     }
 
     if (validCached && !options?.skipCache) {
@@ -853,11 +903,15 @@ export class NeonRepository {
     const key = `${STORAGE_SUBKEYS.messagesPrefix}${sessionId}`
     const cached = this.storage.get<AiMessage[]>(key)
 
+    const startEpoch = this.cacheEpoch
     const revalidate = async (): Promise<AiMessage[]> => {
       const remote = await this.client.request<AiMessage[]>(
         `${DB_ROUTES.messages}?session_id=${encodeURIComponent(sessionId)}`,
         { method: 'GET' }
       )
+      if (this.cacheEpoch !== startEpoch) {
+        return []
+      }
       if (remote && Array.isArray(remote)) {
         this.storage.set(key, remote)
         if (options?.onRevalidate) {
@@ -865,7 +919,7 @@ export class NeonRepository {
         }
         return remote
       }
-      return cached || []
+      return options?.skipCache ? [] : cached || []
     }
 
     if (cached && !options?.skipCache) {
@@ -1031,11 +1085,15 @@ export class NeonRepository {
     const key = `checklist_${lectureId}`
     const cached = this.storage.get<AiReviewChecklist[]>(key)
 
+    const startEpoch = this.cacheEpoch
     const revalidate = async (): Promise<AiReviewChecklist[]> => {
       const remote = await this.client.request<AiReviewChecklist[]>(
         `${DB_ROUTES.reviewChecklists}?lecture_id=${encodeURIComponent(lectureId)}`,
         { method: 'GET' }
       )
+      if (this.cacheEpoch !== startEpoch) {
+        return []
+      }
       if (remote && Array.isArray(remote)) {
         this.storage.set(key, remote)
         for (const item of remote) {
@@ -1046,7 +1104,7 @@ export class NeonRepository {
         }
         return remote
       }
-      return cached || []
+      return options?.skipCache ? [] : cached || []
     }
 
     if (cached && !options?.skipCache) {

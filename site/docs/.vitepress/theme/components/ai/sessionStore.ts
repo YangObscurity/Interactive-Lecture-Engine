@@ -30,15 +30,16 @@ import {
 import type { ChatMessage } from './useDifyChat'
 
 export interface SessionRepoLike {
-  getSessions(lectureId: string): Promise<AiSession[]>
+  getSessions(lectureId: string, options?: { skipCache?: boolean }): Promise<AiSession[]>
   createSession(params: CreateSessionParams): Promise<AiSession>
   updateSessionTitle(sessionId: string, title: string, lectureIdHint?: string): Promise<boolean>
-  getMessages(sessionId: string): Promise<AiMessage[]>
+  getMessages(sessionId: string, options?: { skipCache?: boolean }): Promise<AiMessage[]>
   appendMessage(params: AppendMessageParams): Promise<AiMessage>
   clearSessions(lectureId: string): Promise<boolean>
   memoryStats?(): { entries: number; approxBytes: number }
   clearMemoryFallback?(): number
   trimMemoryFallback?(maxKeep?: number): number
+  clearLocalCache?(): number
 }
 
 export interface TurnSnapshot {
@@ -152,6 +153,14 @@ export function createSessionStore(
   let abortStreamCallback: (() => void) | null = null
   let initialPurgeDone = options.purgeOnFirstLoad === false
   let lastOwnerKey: string | null = initialSessionReader ? ownerKeyOf(initialSessionReader()) : null
+  let forceSkipCacheNextLoad = false
+  let hasPreAuthActivity = false
+
+  function notePreAuthActivity(): void {
+    if (lastOwnerKey === null) {
+      hasPreAuthActivity = true
+    }
+  }
 
   function isPersistedSession(sessionId: string): boolean {
     if (!sessionId) return false
@@ -196,7 +205,12 @@ export function createSessionStore(
     draftSession.value = null
     pendingExplicitSession = null
     syncGlobalSessionId('')
-    repo.clearMemoryFallback?.()
+    if (repo.clearLocalCache) {
+      repo.clearLocalCache()
+    } else {
+      repo.clearMemoryFallback?.()
+    }
+    forceSkipCacheNextLoad = true
     ownerSwitchVersion.value += 1
   }
 
@@ -204,10 +218,18 @@ export function createSessionStore(
     subSession((s) => {
       const nextOwner = ownerKeyOf(s)
       if (nextOwner === null) return
-      if (lastOwnerKey !== null && nextOwner !== lastOwnerKey) {
-        clearForOwnerSwitch()
+      if (lastOwnerKey === null) {
+        if (hasPreAuthActivity) {
+          clearForOwnerSwitch()
+        }
+        lastOwnerKey = nextOwner
+        hasPreAuthActivity = false
+        return
       }
-      lastOwnerKey = nextOwner
+      if (nextOwner !== lastOwnerKey) {
+        clearForOwnerSwitch()
+        lastOwnerKey = nextOwner
+      }
     })
   }
 
@@ -251,6 +273,7 @@ export function createSessionStore(
   }
 
   function setConversationId(sessionId: string, convId: string): void {
+    notePreAuthActivity()
     if (!sessionId) return
     const prev = sessionPool.peek(sessionId)
     if (convId) {
@@ -263,13 +286,18 @@ export function createSessionStore(
   }
 
   function markExplicitSelection(sess: AiSession): void {
+    notePreAuthActivity()
     pendingExplicitSession = sess
     syncGlobalSessionId(sess.id)
   }
 
   async function loadForLecture(lectureId: string): Promise<{ sessionId: string; messages: AiMessage[] }> {
+    notePreAuthActivity()
     const seq = ++loadSeq
     const normalized = lectureId || 'global'
+    const skipCache = forceSkipCacheNextLoad
+    forceSkipCacheNextLoad = false
+    const readOpts = skipCache ? { skipCache: true } : undefined
     if (activeLectureId.value && activeLectureId.value.toLowerCase() !== normalized.toLowerCase()) {
       abortActiveStream()
     }
@@ -285,7 +313,7 @@ export function createSessionStore(
       }
     }
 
-    const list = await repo.getSessions(normalized)
+    const list = await repo.getSessions(normalized, readOpts)
     if (seq !== loadSeq) {
       return { sessionId: '', messages: [] }
     }
@@ -300,7 +328,7 @@ export function createSessionStore(
       pendingExplicitSession = null
       markPersistedSession(explicit.id)
       syncGlobalSessionId(explicit.id)
-      const msgs = await repo.getMessages(explicit.id)
+      const msgs = await repo.getMessages(explicit.id, readOpts)
       if (seq !== loadSeq) {
         return { sessionId: '', messages: [] }
       }
@@ -311,7 +339,7 @@ export function createSessionStore(
       // Re-promote selected active session so lists > maxEntries never evict target before beginTurn
       markPersistedSession(target.id)
       syncGlobalSessionId(target.id)
-      const msgs = await repo.getMessages(target.id)
+      const msgs = await repo.getMessages(target.id, readOpts)
       if (seq !== loadSeq) {
         return { sessionId: '', messages: [] }
       }
@@ -326,16 +354,19 @@ export function createSessionStore(
   }
 
   async function selectSession(sessionId: string): Promise<AiMessage[]> {
+    notePreAuthActivity()
+    const readOpts = forceSkipCacheNextLoad ? { skipCache: true } : undefined
     if (activeSessionId.value && activeSessionId.value !== sessionId) {
       abortActiveStream()
     }
     draftSession.value = null
     syncGlobalSessionId(sessionId)
     markPersistedSession(sessionId)
-    return repo.getMessages(sessionId)
+    return repo.getMessages(sessionId, readOpts)
   }
 
   function startNewDraft(lectureId: string, groupId: string, title: string): AiSession {
+    notePreAuthActivity()
     abortActiveStream()
     const id = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
     const now = new Date().toISOString()
@@ -355,6 +386,7 @@ export function createSessionStore(
   }
 
   function beginTurn(lectureId: string, groupId: string, fallbackTitle: string): TurnSnapshot {
+    notePreAuthActivity()
     currentTurnId += 1
     const lec = lectureId || 'global'
     let sessId = activeSessionId.value

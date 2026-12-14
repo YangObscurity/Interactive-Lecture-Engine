@@ -181,11 +181,23 @@ export default {
     }
 
     if (typeof window !== 'undefined') {
-      const initialLang = resolveLangForPath(window.location.pathname, true)
-      await ensureLocaleLoaded(initialLang)
-      if (isDashboardPath(window.location.pathname)) {
-        await ensureDashboardLocaleLoaded(initialLang)
+      const loadLocaleSafe = async (targetLang: LangCode, dashboard: boolean): Promise<void> => {
+        try {
+          await ensureLocaleLoaded(targetLang)
+        } catch (err) {
+          console.warn('[i18n] core locale load failed; falling back to root dictionary:', targetLang, err)
+        }
+        if (dashboard) {
+          try {
+            await ensureDashboardLocaleLoaded(targetLang)
+          } catch (err) {
+            console.warn('[i18n] dashboard locale load failed; falling back to root dictionary:', targetLang, err)
+          }
+        }
       }
+
+      const initialLang = resolveLangForPath(window.location.pathname, true)
+      await loadLocaleSafe(initialLang, isDashboardPath(window.location.pathname))
 
       const prevBeforeRouteChange = router.onBeforeRouteChange
       router.onBeforeRouteChange = async (to) => {
@@ -194,10 +206,7 @@ export default {
           if (res === false) return false
         }
         const nextLang = resolveLangForPath(to, false)
-        await ensureLocaleLoaded(nextLang)
-        if (isDashboardPath(to)) {
-          await ensureDashboardLocaleLoaded(nextLang)
-        }
+        await loadLocaleSafe(nextLang, isDashboardPath(to))
       }
     }
     // P3b: the access store learns the inline site data; nothing is requested or merged before the theme mounts

@@ -452,9 +452,15 @@ async function load(force = false): Promise<void> {
   loading.value = true
   try {
     await Promise.all([
-      ensureDashboardCss(),
-      ensureLocaleLoaded(lang.value),
-      ensureDashboardLocaleLoaded(lang.value),
+      ensureDashboardCss().catch((err) => {
+        console.warn('[dashboard] css load failed:', err)
+      }),
+      ensureLocaleLoaded(lang.value).catch((err) => {
+        console.warn('[dashboard] core locale load failed:', lang.value, err)
+      }),
+      ensureDashboardLocaleLoaded(lang.value).catch((err) => {
+        console.warn('[dashboard] dashboard locale load failed:', lang.value, err)
+      }),
     ])
     if (import.meta.env.DEV) {
       const dev = await fetchDevDashboardStatus()
@@ -477,8 +483,8 @@ async function load(force = false): Promise<void> {
 }
 
 watch(lang, (nextLang) => {
-  void ensureLocaleLoaded(nextLang)
-  void ensureDashboardLocaleLoaded(nextLang)
+  void ensureLocaleLoaded(nextLang).catch(() => {})
+  void ensureDashboardLocaleLoaded(nextLang).catch(() => {})
 })
 
 async function onAuthenticated(): Promise<void> {

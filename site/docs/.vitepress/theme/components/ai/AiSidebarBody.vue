@@ -62,7 +62,8 @@ const { lectureInfo, currentSection } = useLectureContext()
 const companionCaps = companionRuntime()
 
 const isHistoryOpen = ref(false)
-const isUploading = ref(false)
+const activeUploadCount = ref(0)
+const isUploading = computed(() => activeUploadCount.value > 0)
 const activeSessionId = companionSessionStore.activeSessionId
 const byokConfig = ref<ByokConfig>(readByokConfig())
 const byokVerifyStatus = ref<ByokVerifyStatus>(getByokVerifyState().status)
@@ -417,20 +418,22 @@ const handleStop = () => {
 }
 
 const handleUploadPptx = async (file: File) => {
-  isUploading.value = true
+  activeUploadCount.value += 1
+  const uploadTs = Date.now()
+  const uploadUid = Math.random().toString(36).slice(2, 6)
   difyMessages.value.push({
-    id: 'msg_' + Date.now() + '_u',
+    id: `msg_${uploadTs}_${uploadUid}_u`,
     role: 'user',
     content: `[${t('ai.uploadBtn')}] ${file.name}`,
-    createdAt: Date.now(),
+    createdAt: uploadTs,
   })
 
-  const botMsgId = 'msg_' + Date.now() + '_a'
+  const botMsgId = `msg_${uploadTs}_${uploadUid}_a`
   difyMessages.value.push({
     id: botMsgId,
     role: 'assistant',
     content: '...',
-    createdAt: Date.now(),
+    createdAt: uploadTs,
     isStreaming: true,
   })
 
@@ -453,7 +456,7 @@ const handleUploadPptx = async (file: File) => {
       difyMessages.value[botIdx]!.isStreaming = false
     }
   } finally {
-    isUploading.value = false
+    activeUploadCount.value = Math.max(0, activeUploadCount.value - 1)
   }
 }
 

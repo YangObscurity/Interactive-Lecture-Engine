@@ -10,19 +10,30 @@ const inflightCore = new Map<LangCode, Promise<void>>()
 const loadedDashboard = new Set<LangCode>()
 const inflightDashboard = new Map<LangCode, Promise<void>>()
 
+const CORE_LOADERS: Partial<Record<LangCode, () => Promise<Record<string, string>>>> = {
+  en: () => import('./en.ts').then((mod) => mod.en),
+}
+
+const DASHBOARD_LOADERS: Partial<Record<LangCode, () => Promise<Record<string, string>>>> = {
+  'zh-CN': () => import('./dashboard.zh-CN.ts').then((mod) => mod.dashboardZhCN),
+  en: () => import('./dashboard.en.ts').then((mod) => mod.dashboardEn),
+}
+
 /**
  * Ensure the core UI dictionary for `lang` is loaded and registered.
  * `zh-CN` is bundled synchronously as the root fallback, so it resolves immediately.
  */
 export function ensureLocaleLoaded(lang: LangCode): Promise<void> {
   if (lang === 'zh-CN' || loadedCore.has(lang)) return Promise.resolve()
+  const loadDict = CORE_LOADERS[lang]
+  if (!loadDict) return Promise.resolve()
   const inflight = inflightCore.get(lang)
   if (inflight) return inflight
 
-  const task = import('./en.ts')
-    .then((mod) => {
-      registerMessages('en', mod.en)
-      loadedCore.add('en')
+  const task = loadDict()
+    .then((dict) => {
+      registerMessages(lang, dict)
+      loadedCore.add(lang)
     })
     .finally(() => {
       inflightCore.delete(lang)
@@ -37,19 +48,14 @@ export function ensureLocaleLoaded(lang: LangCode): Promise<void> {
  */
 export function ensureDashboardLocaleLoaded(lang: LangCode): Promise<void> {
   if (loadedDashboard.has(lang)) return Promise.resolve()
+  const loadDict = DASHBOARD_LOADERS[lang]
+  if (!loadDict) return Promise.resolve()
   const inflight = inflightDashboard.get(lang)
   if (inflight) return inflight
 
-  const task = (
-    lang === 'en'
-      ? import('./dashboard.en.ts').then((mod) => {
-          registerMessages('en', mod.dashboardEn)
-        })
-      : import('./dashboard.zh-CN.ts').then((mod) => {
-          registerMessages('zh-CN', mod.dashboardZhCN)
-        })
-  )
-    .then(() => {
+  const task = loadDict()
+    .then((dict) => {
+      registerMessages(lang, dict)
       loadedDashboard.add(lang)
     })
     .finally(() => {

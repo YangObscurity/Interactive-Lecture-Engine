@@ -124,4 +124,67 @@ describe('charts/sidecar', () => {
     expect(loader.has('L05')).toBe(false)
     expect(loader.size).toBe(0)
   })
+
+  it('registers the retry fetch in inflight on accessVersion transition so concurrent callers share one retry', async () => {
+    const stalePayload = { c1: { type: 'mermaid', code: 'graph TD; STALE-->X' } }
+    const freshPayload = { c1: { type: 'mermaid', code: 'graph TD; FRESH-->Y' } }
+
+    let resolveFirstFetch: (res: Response) => void = () => {}
+    let resolveSecondFetch: (res: Response) => void = () => {}
+    let notifySecondFetch: () => void = () => {}
+    const secondFetchStarted = new Promise<void>((resolve) => {
+      notifySecondFetch = resolve
+    })
+    let fetchCalls = 0
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (!url.includes('/charts/')) {
+        return Promise.resolve(new Response('denied', { status: 403 }))
+      }
+      fetchCalls += 1
+      if (fetchCalls === 1) {
+        return new Promise<Response>((resolve) => {
+          resolveFirstFetch = resolve
+        })
+      }
+      notifySecondFetch()
+      return new Promise<Response>((resolve) => {
+        resolveSecondFetch = resolve
+      })
+    })
+
+    const siteWithTier = { themeConfig: { lectureAccess: { inlineTier: 'public', tiers: ['vip'] } } }
+    configureAccess({
+      siteData: { value: siteWithTier },
+      withBase: (p) => p,
+      fetch: fetchMock as unknown as typeof fetch,
+    })
+
+    const loader = createSidecarLoader({
+      fetch: fetchMock as unknown as typeof fetch,
+      registerPool: true,
+    })
+
+    // Start initial load before access version resolves
+    const p1 = loader.load('L01')
+    expect(fetchCalls).toBe(1)
+
+    // Bump accessVersion while first fetch is still in flight
+    await getAccess()
+
+    // First fetch resolves stale -> schedules registered retry
+    resolveFirstFetch(okResponse(stalePayload))
+    await secondFetchStarted
+    expect(fetchCalls).toBe(2)
+
+    // Concurrent caller during the active retry must share the registered retry promise (no 3rd fetch)
+    const p2 = loader.load('L01')
+    expect(fetchCalls).toBe(2)
+
+    resolveSecondFetch(okResponse(freshPayload))
+    const [r1, r2] = await Promise.all([p1, p2])
+    expect(r1).toEqual(freshPayload)
+    expect(r2).toBe(r1)
+    expect(fetchCalls).toBe(2)
+  })
 })
