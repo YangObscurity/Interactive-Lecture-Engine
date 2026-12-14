@@ -672,6 +672,8 @@ export const en: CoreMessages = {
   'dashboard.gateForbidden': 'Account "{user}" does not hold the admin role required for this dashboard.',
   'dashboard.gateUnavailable': 'Unable to verify identity ({reason}); admin API requests blocked.',
   'dashboard.gateRetry': 'Retry Session Check',
+  'dashboard.localeLoadError': 'Failed to load dashboard language resources (network error or updated bundle). Please retry.',
+  'dashboard.localeRetry': 'Retry',
   'dashboard.tabOverview': 'Overview',
   'dashboard.tabHealth': 'Health',
   'dashboard.tabThemes': 'Themes',

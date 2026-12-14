@@ -12,7 +12,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Compon
 import { useData } from 'vitepress'
 import { useT } from '../../i18n/useT.ts'
 import type { MessageKey } from '../../i18n/index.ts'
-import { ensureDashboardLocaleLoaded, ensureLocaleLoaded } from '../../i18n/loader.ts'
+import { ensureDashboardLocaleLoaded, ensureLocaleLoaded, isDashboardLocaleLoaded } from '../../i18n/loader.ts'
 import {
   fetchAdminHealth,
   fetchAdminOverview,
@@ -139,6 +139,7 @@ const { theme } = useData<{ lectureModules?: { auth?: { adapter?: string; sessio
 
 const loading = ref(true)
 const ready = ref(false)
+const localeLoadError = ref(false)
 const gate = ref<'pending' | 'allowed' | 'denied' | 'signin'>('pending')
 const session = ref<SessionState>({ status: 'unknown' })
 const authStatus = ref<AuthStatus | null>(null)
@@ -450,7 +451,9 @@ async function loadAdmin(): Promise<void> {
 
 async function load(force = false): Promise<void> {
   loading.value = true
+  localeLoadError.value = false
   try {
+    let dashLocaleOk = true
     await Promise.all([
       ensureDashboardCss().catch((err) => {
         console.warn('[dashboard] css load failed:', err)
@@ -459,9 +462,14 @@ async function load(force = false): Promise<void> {
         console.warn('[dashboard] core locale load failed:', lang.value, err)
       }),
       ensureDashboardLocaleLoaded(lang.value).catch((err) => {
+        dashLocaleOk = false
         console.warn('[dashboard] dashboard locale load failed:', lang.value, err)
       }),
     ])
+    if (!dashLocaleOk && !isDashboardLocaleLoaded(lang.value)) {
+      localeLoadError.value = true
+      return
+    }
     if (import.meta.env.DEV) {
       const dev = await fetchDevDashboardStatus()
       if (dev) {
@@ -484,7 +492,17 @@ async function load(force = false): Promise<void> {
 
 watch(lang, (nextLang) => {
   void ensureLocaleLoaded(nextLang).catch(() => {})
-  void ensureDashboardLocaleLoaded(nextLang).catch(() => {})
+  void ensureDashboardLocaleLoaded(nextLang)
+    .then(() => {
+      if (localeLoadError.value && isDashboardLocaleLoaded(nextLang)) {
+        void load(true)
+      }
+    })
+    .catch(() => {
+      if (!isDashboardLocaleLoaded(nextLang)) {
+        localeLoadError.value = true
+      }
+    })
 })
 
 async function onAuthenticated(): Promise<void> {
@@ -618,7 +636,15 @@ const pageProps = computed<Record<string, unknown>>(() => {
     :data-dashboard-mode="dashboardState.mode === 'dev' ? 'dev' : 'online'"
     :data-dashboard-readonly="isReadOnly ? '1' : '0'"
   >
-    <div v-if="loading && !ready" class="db-loading"><p class="db-muted">{{ t('dsh.common.loading') }}</p></div>
+    <div v-if="loading && !ready" class="db-loading"><p class="db-muted">{{ t('dashboard.loading') }}</p></div>
+
+    <div v-else-if="localeLoadError" class="db-panel db-gate" data-dashboard-gate="locale-error" role="alert">
+      <div class="db-pbody">
+        <h2>{{ t('nav.dashboard') }}</h2>
+        <p>{{ t('dashboard.localeLoadError') }}</p>
+        <button type="button" class="db-btn" @click="load(true)">{{ t('dashboard.localeRetry') }}</button>
+      </div>
+    </div>
 
     <div v-else-if="gate === 'denied'" class="db-panel db-gate" data-dashboard-gate="denied" role="region" :aria-label="t('dashboard.gateTitle')">
       <div class="db-pbody">

@@ -214,13 +214,21 @@ describe('registerMessages and lazy loaders', () => {
       const freshIndex = await import('../../docs/.vitepress/i18n/index.ts')
       const freshLoader = await import('../../docs/.vitepress/i18n/loader.ts')
 
-      delete (freshIndex.DICTIONARIES['zh-CN'] as Dict)['dsh.title']
-      delete (freshIndex.DICTIONARIES.en as Dict)['dsh.title']
+      for (const l of ['zh-CN', 'en'] as const) {
+        const d = freshIndex.DICTIONARIES[l] as Dict
+        for (const k of Object.keys(d)) {
+          if (k.startsWith('dsh.')) delete d[k]
+        }
+      }
+      expect(freshLoader.isDashboardLocaleLoaded('zh-CN')).toBe(false)
+      expect(freshLoader.isDashboardLocaleLoaded('en')).toBe(false)
 
       const zhP1 = freshLoader.ensureDashboardLocaleLoaded('zh-CN')
       const zhP2 = freshLoader.ensureDashboardLocaleLoaded('zh-CN')
       expect(zhP1).toBe(zhP2)
       await zhP1
+      expect(freshLoader.isDashboardLocaleLoaded('zh-CN')).toBe(true)
+      expect(freshLoader.isDashboardLocaleLoaded('en')).toBe(true)
       expect(freshIndex.translate('zh-CN', 'dsh.title')).toBe(dashboardZhCN['dsh.title'])
 
       const enP1 = freshLoader.ensureDashboardLocaleLoaded('en')

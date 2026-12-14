@@ -680,6 +680,8 @@ export const zhCN = {
   'dashboard.gateForbidden': '当前账号「{user}」缺少 admin 角色，无法查看控制台与管理指标。',
   'dashboard.gateUnavailable': '无法校验管理员身份（原因：{reason}），已停止请求管理接口。',
   'dashboard.gateRetry': '重新检查身份',
+  'dashboard.localeLoadError': '控制台语言资源加载失败（可能网络波动或版本已更新），请重试。',
+  'dashboard.localeRetry': '重试加载',
   'dashboard.tabOverview': '概览',
   'dashboard.tabHealth': '内容与运行健康',
   'dashboard.tabThemes': '主题与护眼',

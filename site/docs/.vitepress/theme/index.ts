@@ -191,7 +191,7 @@ export default {
           try {
             await ensureDashboardLocaleLoaded(targetLang)
           } catch (err) {
-            console.warn('[i18n] dashboard locale load failed; falling back to root dictionary:', targetLang, err)
+            console.warn('[i18n] dashboard locale load failed; DashboardPage will show retry state if unavailable:', targetLang, err)
           }
         }
       }
