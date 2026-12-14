@@ -1717,8 +1717,10 @@ details.custom-block > :not(summary) {
 
 /* ================= 全局超链接排版优化（彻底清除原生生硬下划线） =================
    概念链接 `a.lec-term` 除外：它的强调色点线（reader）/ 虚线（datasheet）下划线是规格板 11.1 的契约，见 styles/concepts.css
-   （S6Y audit-spec #4：此处的 !important 曾把它压掉，两种皮肤都看不出是链接）。:where() 让选择器权重保持 `.vp-doc a`。 */
-.vp-doc a:where(:not(.lec-term)) {
+   （S6Y audit-spec #4：此处的 !important 曾把它压掉，两种皮肤都看不出是链接）。
+   引用胶囊 `a.cite` 与门户卡片 `a.portal-card` 亦除外：它们自带完整四边 border（见 base.css §09 与下方 .portal-card）。
+   :where() 让选择器权重保持 `.vp-doc a`。 */
+.vp-doc a:where(:not(.lec-term):not(.cite):not(.portal-card)) {
   text-decoration: none !important;
   font-weight: 500;
   color: var(--vp-c-brand-1);
@@ -1726,18 +1728,21 @@ details.custom-block > :not(summary) {
   transition: color 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
 }
 
-.vp-doc a:where(:not(.lec-term)):hover {
+.vp-doc a:where(:not(.lec-term):not(.cite):not(.portal-card)):hover {
   text-decoration: none !important;
   color: var(--vp-c-brand-2, var(--vp-c-brand-1));
   border-bottom-color: var(--lec-accent);
   opacity: 0.92;
 }
 
-/* 引用胶囊 (.cite)、卡片、门户与列表项内的超链接绝无下划线或底边框 */
+/* 引用胶囊 (.cite) 保留 base.css 定义的四边 border，仅移除原生下划线 */
 .vp-doc a.cite,
-.vp-doc span.cite,
-.vp-doc .portal-card,
-.vp-doc .portal-card-grid a,
+.vp-doc span.cite {
+  text-decoration: none !important;
+}
+
+/* 门户内部链接、图表链接与标题锚点绝无下划线或底边框（排除卡片容器 .portal-card 本身） */
+.vp-doc .portal-card-grid a:not(.portal-card),
 .vp-doc .portal-card a,
 .vp-doc figure.chart a,
 .vp-doc .header-anchor {
