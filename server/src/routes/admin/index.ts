@@ -15,10 +15,15 @@ import { createAdminFiguresRouter } from './figures.js'
 import { createAdminHealthHandler } from './health.js'
 import { createAdminLogsRouter } from './logs.js'
 import { createAdminLookRouter } from './look.js'
+import { createAdminNotionSyncRouter } from './notionSync.js'
 import { createAdminOverviewHandler } from './overview.js'
 import { createAdminRuntimeRouter } from './runtime.js'
 import { createAdminTextsRouter } from './texts.js'
 import { createAdminUsersRouter } from './users.js'
+
+export interface AdminRouterOptions {
+  notionFetch?: typeof fetch
+}
 
 export function createAdminRouter(
   config: AppConfig,
@@ -26,6 +31,7 @@ export function createAdminRouter(
   aiRuntime?: AiRuntime,
   dbManager?: DbManager,
   adminDbOptions?: AdminDbRouterOptions,
+  adminOptions?: AdminRouterOptions,
 ): Hono<AppEnv> {
   const router = new Hono<AppEnv>()
   const effectiveDbManager =
@@ -88,6 +94,15 @@ export function createAdminRouter(
   router.use('/db', requireStrictAdmin)
   router.use('/db/*', requireStrictAdmin)
   router.route('/db', createAdminDbRouter(effectiveDbManager, adminDbOptions))
+
+  router.use('/notion-sync', requireStrictAdmin)
+  router.use('/notion-sync/*', requireStrictAdmin)
+  router.route(
+    '/notion-sync',
+    createAdminNotionSyncRouter(config, db, {
+      ...(adminOptions?.notionFetch ? { fetchImpl: adminOptions.notionFetch } : {}),
+    }),
+  )
 
   const reservedSettingResponse = (
     c: Context<AppEnv>,

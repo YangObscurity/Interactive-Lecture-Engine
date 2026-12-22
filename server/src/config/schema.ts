@@ -77,6 +77,10 @@ export interface AppConfig {
   webauthnOrigin: string
   dbAutoMigrate: boolean
   notionHealthUrl: string | null
+  notionToken: string | null
+  notionGraphFile: string | null
+  notionApiBase: string
+  notionApiVersion: string
   allowNonLoopback: boolean
   logLevel: LogLevel
   aiProvider: AiProvider
@@ -689,6 +693,52 @@ export const CONFIG_SCHEMA: readonly SettingSpec[] = [
     description: 'Notion 同步伴随服务的健康检查探测地址（可选，留空时 /api/health 返回 checks.notion = "off"）',
     example: 'http://127.0.0.1:8099/health',
     validator: validateHttpUrl,
+  },
+  {
+    name: 'NOTION_TOKEN',
+    configKey: 'notionToken',
+    group: 'ops',
+    type: 'string',
+    required: false,
+    secret: true,
+    description: 'Notion Integration API Token（用于后台动态同步 Notion 数据库课程进度；仅服务端读取，绝不返回给前端或写入日志）',
+    example: 'ntn_xxxxxxxxxxxxxxxxxxxxxxxx',
+    validator: validateOptionalString,
+  },
+  {
+    name: 'NOTION_GRAPH_FILE',
+    configKey: 'notionGraphFile',
+    group: 'ops',
+    type: 'string',
+    required: false,
+    secret: false,
+    description: '运行时 notion_knowledge_graph.json 文件路径（可选，留空时依次尝试站点构建产物目录与 content/graph/notion_knowledge_graph.json）',
+    example: '../content/graph/notion_knowledge_graph.json',
+    validator: validateOptionalString,
+  },
+  {
+    name: 'NOTION_API_BASE',
+    configKey: 'notionApiBase',
+    group: 'ops',
+    type: 'url',
+    default: 'https://api.notion.com',
+    required: false,
+    secret: false,
+    description: 'Notion API 根路径（默认 https://api.notion.com）',
+    example: 'https://api.notion.com',
+    validator: validateHttpUrl,
+  },
+  {
+    name: 'NOTION_API_VERSION',
+    configKey: 'notionApiVersion',
+    group: 'ops',
+    type: 'string',
+    default: '2022-06-28',
+    required: false,
+    secret: false,
+    description: 'Notion API 版本头 Notion-Version（默认 2022-06-28）',
+    example: '2022-06-28',
+    validator: validateNonEmptyString,
   },
   {
     name: 'ALLOW_NON_LOOPBACK',

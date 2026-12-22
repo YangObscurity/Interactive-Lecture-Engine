@@ -11,6 +11,7 @@ import { dashboardClient } from '../dashboardClient'
 import DbHead from '../DbHead.vue'
 import DbTabs from '../DbTabs.vue'
 import DbUnavailable from '../DbUnavailable.vue'
+import NotionSyncPanel from './NotionSyncPanel.vue'
 import { canAccessPage, dashboardState, say, tabOf } from '../useDashboard'
 import { shortDateTime } from '../dashboardData'
 
@@ -181,10 +182,9 @@ const statusMark = (s: string) => (s === 'ok' ? 'ok' : s === 'off' || s === 'dis
     />
 
     <template v-if="tabOf('runtime') === 'sync'">
-      <section class="db-panel" data-runtime-sync>
+      <section v-if="isDev" class="db-panel" data-runtime-sync>
         <header><h3>{{ t('dsh.rt.syncTitle') }}</h3><span class="db-hm">{{ t('dsh.rt.syncHint') }}</span></header>
-        <DbUnavailable v-if="!isDev" id="sync-online" :what="t('dsh.rt.syncTitle')" :why="t('dsh.rt.logsOnlineWhy')" />
-        <div v-else class="db-pbody">
+        <div class="db-pbody">
           <dl class="db-kv">
             <dt>{{ t('dsh.rt.syncMode') }}</dt>
             <dd>{{ runtime?.processes.contentWatch === 'in-place' ? t('dsh.rt.inPlace') : 'content/ → site/docs/' }}</dd>
@@ -197,6 +197,10 @@ const statusMark = (s: string) => (s === 'ok' ? 'ok' : s === 'off' || s === 'dis
           </dl>
         </div>
       </section>
+      <section v-else class="db-grid" data-runtime-sync>
+        <NotionSyncPanel />
+      </section>
+      <NotionSyncPanel v-if="isDev" />
       <section class="db-panel" data-runtime-index>
         <header><h3>{{ t('dsh.rt.indexTitle') }}</h3></header>
         <div class="db-pbody"><DbUnavailable id="index" :what="t('dsh.rt.indexWhat')" :why="t('dsh.rt.indexWhy')" /></div>

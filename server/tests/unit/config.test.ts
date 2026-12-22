@@ -42,13 +42,13 @@ afterEach(() => {
 })
 
 describe('CONFIG_SCHEMA invariants', () => {
-  it('defines all 51 settings with unique names, Chinese descriptions, and safe secret defaults', () => {
-    expect(CONFIG_SCHEMA).toHaveLength(51)
+  it('defines all 55 settings with unique names, Chinese descriptions, and safe secret defaults', () => {
+    expect(CONFIG_SCHEMA).toHaveLength(55)
 
     const names = new Set(CONFIG_SCHEMA.map((s) => s.name))
     const configKeys = new Set(CONFIG_SCHEMA.map((s) => s.configKey))
-    expect(names.size).toBe(51)
-    expect(configKeys.size).toBe(51)
+    expect(names.size).toBe(55)
+    expect(configKeys.size).toBe(55)
 
     for (const spec of CONFIG_SCHEMA) {
       expect(spec.description.length).toBeGreaterThan(0)
@@ -276,6 +276,10 @@ describe('loadConfig defaults, precedence, and validation', () => {
       authBootstrapToken: null,
       dbAutoMigrate: false,
       notionHealthUrl: null,
+      notionToken: null,
+      notionGraphFile: null,
+      notionApiBase: 'https://api.notion.com',
+      notionApiVersion: '2022-06-28',
       allowNonLoopback: false,
       logLevel: 'info',
       aiProvider: 'off',
@@ -908,5 +912,44 @@ describe('20. config:gen, config:check, and index entrypoint stub', () => {
         AUTH_METHODS_ENABLED: 'password,passkey',
       }),
     ).not.toThrow()
+  })
+
+  it('validates and redacts NOTION_TOKEN, NOTION_GRAPH_FILE, NOTION_API_BASE, and NOTION_API_VERSION', () => {
+    const sentinel = 'ntn_secret_sentinel_999'
+    const cfg = loadConfig({
+      DATABASE_URL: 'pglite:memory',
+      NOTION_TOKEN: sentinel,
+      NOTION_GRAPH_FILE: '/tmp/notion_knowledge_graph.json',
+      NOTION_API_BASE: 'https://notion-proxy.example.com',
+      NOTION_API_VERSION: '2022-06-28',
+    })
+    expect(cfg.notionToken).toBe(sentinel)
+    expect(cfg.notionGraphFile).toBe('/tmp/notion_knowledge_graph.json')
+    expect(cfg.notionApiBase).toBe('https://notion-proxy.example.com')
+    expect(cfg.notionApiVersion).toBe('2022-06-28')
+
+    const summary = formatConfigSummary(cfg)
+    expect(summary.NOTION_TOKEN).toBe(`set (length ${sentinel.length})`)
+    expect(JSON.stringify(summary)).not.toContain(sentinel)
+
+    expect(() =>
+      loadConfig({
+        DATABASE_URL: 'pglite:memory',
+        NOTION_API_BASE: 'ftp://invalid.example.com',
+      }),
+    ).toThrow(/NOTION_API_BASE/)
+
+    let tokenErr: ConfigError | undefined
+    try {
+      loadConfig({
+        DATABASE_URL: 'pglite:memory',
+        NOTION_TOKEN: `${sentinel}\x00bad`,
+      })
+    } catch (e) {
+      tokenErr = e as ConfigError
+    }
+    expect(tokenErr).toBeInstanceOf(ConfigError)
+    expect(tokenErr?.message).toContain('NOTION_TOKEN')
+    expect(tokenErr?.message).not.toContain(sentinel)
   })
 })

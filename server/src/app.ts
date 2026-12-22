@@ -60,6 +60,8 @@ export interface AppOptions {
   mcpClientFactory?: McpClientFactory
   /** Live hot-swappable database manager (defaults to wrapping the passed Db). */
   dbManager?: DbManager
+  /** Test hook to inject a mock fetch implementation for Notion API sync calls. */
+  notionFetch?: typeof fetch
 }
 
 const appCloseHandlers = new WeakMap<object, () => Promise<void>>()
@@ -373,9 +375,18 @@ export function createApp(config: AppConfig, db: Db, options: AppOptions = {}): 
   app.route('/api/mcp', mcpRouter)
 
   // Tier 3: Admin Routes
-  const adminRouter = createAdminRouter(config, effectiveDb, aiRuntime, dbManager, {
-    onActiveDataMutated: invalidateDbDerivedCaches,
-  })
+  const adminRouter = createAdminRouter(
+    config,
+    effectiveDb,
+    aiRuntime,
+    dbManager,
+    {
+      onActiveDataMutated: invalidateDbDerivedCaches,
+    },
+    {
+      ...(options.notionFetch ? { notionFetch: options.notionFetch } : {}),
+    },
+  )
   app.route('/api/admin', adminRouter)
 
   // Unimplemented routes fall through

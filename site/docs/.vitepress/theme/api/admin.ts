@@ -1071,3 +1071,335 @@ export function deleteDbTableRow(
 ): Promise<AdminApiResult<{ ok: boolean; table: DbCrudTableName; deleted: Record<string, unknown> }>> {
   return adminFetch('DELETE', `/api/admin/db/tables/${encodeURIComponent(table)}/rows`, { pk })
 }
+
+// ── Admin Notion Dynamic Sync ───────────────────────────────────────────────────────────────────
+
+export interface NotionSyncStatusKeywords {
+  completed: string[]
+  in_progress: string[]
+  not_started: string[]
+}
+
+export interface NotionSyncConfig {
+  databaseId: string
+  titleProperty: string
+  idProperty: string
+  statusProperty: string
+  prereqProperty: string
+  lectureIdPattern: string
+  statusKeywords: NotionSyncStatusKeywords
+  enableTitleFallback: boolean
+  titleFallbackThreshold: number
+  syncPrerequisites: boolean
+  includeNewNodes: boolean
+  targetUserId: string
+}
+
+export interface NotionSyncStats {
+  totalNotionPages: number
+  matchedCount: number
+  statusChangeCount: number
+  newNodeCount: number
+  prereqChangeCount: number
+  unmatchedCount: number
+}
+
+export interface NotionSyncLastRun {
+  ranAt: string
+  ranBy?: string
+  targetUserId: string
+  truncated?: boolean
+  stats: NotionSyncStats
+  progressUpsertedCount?: number
+  graphUpdated?: boolean
+  graphFilePath?: string | null
+  graphWarning?: string
+}
+
+export interface NotionSyncConfigPayload {
+  ok: boolean
+  tokenConfigured: boolean
+  graphFileResolved: string | null
+  config: NotionSyncConfig
+  lastSync?: NotionSyncLastRun | null
+}
+
+export type NotionSyncMatchedBy =
+  | 'page_id'
+  | 'node_id'
+  | 'lecture_id_prop'
+  | 'lecture_id_regex'
+  | 'title_exact'
+  | 'title_keyword'
+
+export interface NotionSyncStatusChange {
+  lectureId: string | null
+  nodeId: string | null
+  notionPageId: string
+  title: string
+  fromStatus: string
+  toStatus: string
+  matchedBy: NotionSyncMatchedBy | string
+  rawNotionStatus: string
+  warning?: string
+}
+
+export interface NotionSyncNewNode {
+  notionPageId: string
+  nodeId: string | null
+  lectureId: string | null
+  title: string
+  status: string
+  prerequisites: string[]
+}
+
+export interface NotionSyncPrereqChange {
+  nodeId: string
+  lectureId: string | null
+  title: string
+  added: string[]
+  removed: string[]
+  before: string[]
+  after: string[]
+}
+
+export interface NotionSyncUnmatchedCandidate {
+  lectureId: string
+  nodeId: string | null
+  title: string
+  score: number
+}
+
+export interface NotionSyncUnmatchedItem {
+  notionPageId: string
+  title: string
+  rawId: string
+  rawStatus: string
+  reason: 'no_matching_lecture' | 'ambiguous_title_match' | string
+  candidates?: NotionSyncUnmatchedCandidate[]
+}
+
+export interface NotionSyncRunResult {
+  ok: boolean
+  dryRun: boolean
+  ranAt: string
+  targetUserId: string
+  truncated?: boolean
+  stats: NotionSyncStats
+  statusChanges: NotionSyncStatusChange[]
+  newNodes: NotionSyncNewNode[]
+  prereqChanges: NotionSyncPrereqChange[]
+  unmatched: NotionSyncUnmatchedItem[]
+  progressUpsertedCount?: number
+  graphUpdated?: boolean
+  graphFilePath?: string | null
+  graphWarning?: string
+}
+
+export function createDefaultNotionSyncConfig(): NotionSyncConfig {
+  return {
+    databaseId: '',
+    titleProperty: 'Name',
+    idProperty: 'ID',
+    statusProperty: 'Status',
+    prereqProperty: 'Prerequisites',
+    lectureIdPattern: '([a-zA-Z]\\d{2,}-L\\d{2,})',
+    statusKeywords: {
+      completed: [
+        PROGRESS_WIRE_STATUS.completed,
+        '\u5b8c\u6210',
+        'done',
+        'completed',
+        'finished',
+        'mastered',
+        '\u2713',
+        '\u2705',
+      ],
+      in_progress: [
+        PROGRESS_WIRE_STATUS.in_progress,
+        '\u8fdb\u884c\u4e2d',
+        'in progress',
+        'doing',
+        'studying',
+        'wip',
+        'reading',
+      ],
+      not_started: [
+        PROGRESS_WIRE_STATUS.not_started,
+        '\u5f85\u5f00\u59cb',
+        '\u5f85\u5b66',
+        'not started',
+        'todo',
+        'to do',
+        'backlog',
+        'unread',
+      ],
+    },
+    enableTitleFallback: true,
+    titleFallbackThreshold: 0.5,
+    syncPrerequisites: true,
+    includeNewNodes: true,
+    targetUserId: '',
+  }
+}
+
+export interface RegexValidationError {
+  code: 'control_chars' | 'too_long' | 'unsafe_nested' | 'unsafe_backref' | 'syntax'
+  detail?: string
+}
+
+// eslint-disable-next-line no-control-regex
+const REGEX_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
+
+/**
+ * Mirrors server-side validateSafeRegexPattern (length, control chars, nested quantifiers, backrefs, syntax).
+ * Returns null when valid, or a structured error object when invalid.
+ */
+export function validateSafeLectureRegex(pattern: string): RegexValidationError | null {
+  if (REGEX_CONTROL_CHAR_RE.test(pattern)) {
+    return { code: 'control_chars' }
+  }
+  if (pattern.length > 128) {
+    return { code: 'too_long' }
+  }
+  if (pattern === '') {
+    return null
+  }
+
+  interface GroupState {
+    hasQuantifier: boolean
+    hasBackref: boolean
+  }
+  const stack: GroupState[] = []
+  let inCharClass = false
+  let i = 0
+
+  const readQuantifierEnd = (idx: number): number => {
+    if (idx >= pattern.length) return -1
+    const ch = pattern[idx]!
+    if (ch === '*' || ch === '+' || ch === '?') {
+      return pattern[idx + 1] === '?' || pattern[idx + 1] === '+' ? idx + 2 : idx + 1
+    }
+    if (ch === '{') {
+      const m = /^\{\d+(?:,\d*)?\}[?+]?/.exec(pattern.slice(idx))
+      if (m) return idx + m[0].length
+    }
+    return -1
+  }
+
+  while (i < pattern.length) {
+    const ch = pattern[i]!
+    if (ch === '\\') {
+      const next = pattern[i + 1]
+      if (!inCharClass && next && /[1-9]/.test(next)) {
+        if (readQuantifierEnd(i + 2) !== -1) {
+          return { code: 'unsafe_backref' }
+        }
+        if (stack.length > 0) stack[stack.length - 1]!.hasBackref = true
+      }
+      i += 2
+      continue
+    }
+    if (ch === '[' && !inCharClass) {
+      inCharClass = true
+      i += 1
+      continue
+    }
+    if (ch === ']' && inCharClass) {
+      inCharClass = false
+      const qEnd = readQuantifierEnd(i + 1)
+      if (qEnd !== -1) {
+        if (stack.length > 0) stack[stack.length - 1]!.hasQuantifier = true
+        i = qEnd
+        continue
+      }
+      i += 1
+      continue
+    }
+    if (inCharClass) {
+      i += 1
+      continue
+    }
+    if (ch === '(') {
+      stack.push({ hasQuantifier: false, hasBackref: false })
+      if (pattern[i + 1] === '?') {
+        const m = /^\(\?(?::|=|!|<=|<!|<[^>]+>|[ims-]+:)/.exec(pattern.slice(i))
+        if (m) {
+          i += m[0].length
+          continue
+        }
+        i += 2
+        continue
+      }
+      i += 1
+      continue
+    }
+    if (ch === ')') {
+      const closed = stack.pop()
+      const qEnd = readQuantifierEnd(i + 1)
+      if (qEnd !== -1) {
+        if (closed && (closed.hasQuantifier || closed.hasBackref)) {
+          return { code: 'unsafe_nested' }
+        }
+        if (stack.length > 0) stack[stack.length - 1]!.hasQuantifier = true
+        i = qEnd
+        continue
+      }
+      if (closed && (closed.hasQuantifier || closed.hasBackref) && stack.length > 0) {
+        if (closed.hasQuantifier) stack[stack.length - 1]!.hasQuantifier = true
+        if (closed.hasBackref) stack[stack.length - 1]!.hasBackref = true
+      }
+      i += 1
+      continue
+    }
+    const qEnd = readQuantifierEnd(i)
+    if (qEnd !== -1) {
+      if (stack.length > 0) stack[stack.length - 1]!.hasQuantifier = true
+      i = qEnd
+      continue
+    }
+    i += 1
+  }
+
+  try {
+    new RegExp(pattern)
+    return null
+  } catch (err) {
+    return { code: 'syntax', detail: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+export function fetchNotionSyncConfig(): Promise<AdminApiResult<NotionSyncConfigPayload>> {
+  return adminFetch<NotionSyncConfigPayload>('GET', '/api/admin/notion-sync/config')
+}
+
+export function saveNotionSyncConfig(config: NotionSyncConfig): Promise<AdminApiResult<NotionSyncConfigPayload>> {
+  return adminFetch<NotionSyncConfigPayload>('PUT', '/api/admin/notion-sync/config', { config })
+}
+
+export function previewNotionSync(payload?: {
+  config?: NotionSyncConfig
+  targetUserId?: string
+}): Promise<AdminApiResult<NotionSyncRunResult>> {
+  return adminFetch<NotionSyncRunResult>(
+    'POST',
+    '/api/admin/notion-sync/preview',
+    payload ?? {},
+    undefined,
+    DB_ADMIN_TIMEOUT_MS,
+  )
+}
+
+export function applyNotionSync(payload?: {
+  config?: NotionSyncConfig
+  targetUserId?: string
+  updateGraphFile?: boolean
+}): Promise<AdminApiResult<NotionSyncRunResult>> {
+  return adminFetch<NotionSyncRunResult>(
+    'POST',
+    '/api/admin/notion-sync/apply',
+    payload ?? {},
+    undefined,
+    DB_ADMIN_TIMEOUT_MS,
+  )
+}

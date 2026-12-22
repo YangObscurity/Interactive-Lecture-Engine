@@ -224,6 +224,10 @@ npm run db:reassign -- --from <源用户ID> --to <目标用户ID> [--yes]
 | `WEBAUTHN_ORIGIN` | string | `""` | 否 | 否 | WebAuthn 期望 Origin（多个可用逗号分隔，留空时从请求推断） |
 | `DB_AUTO_MIGRATE` | boolean| `false` | 否 | 否 | 启动时是否自动执行待应用的迁移 |
 | `NOTION_HEALTH_URL` | url | - | 否 | 否 | Notion 伴随服务健康探测地址（如 `http://127.0.0.1:8099/health`） |
+| `NOTION_TOKEN` | string | - | 否 | 是 | Notion Integration API Token（用于后台动态同步 Notion 数据库课程进度；仅服务端读取，绝不返回给前端或写入日志） |
+| `NOTION_GRAPH_FILE` | string | - | 否 | 否 | 运行时 `notion_knowledge_graph.json` 文件路径（可选，留空时依次尝试站点构建产物目录与 `content/graph/notion_knowledge_graph.json`） |
+| `NOTION_API_BASE` | url | `https://api.notion.com` | 否 | 否 | Notion API 根路径（默认 `https://api.notion.com`） |
+| `NOTION_API_VERSION` | string | `2022-06-28` | 否 | 否 | Notion API 版本头 `Notion-Version`（默认 `2022-06-28`） |
 | `ALLOW_NON_LOOPBACK`| boolean| `false` | 否 | 否 | 是否允许在 trusted-header 模式下绑定非回环地址 |
 | `LOG_LEVEL` | enum | `info` | 否 | 否 | 日志级别（`debug`, `info`, `warn`, `error`） |
 | `AI_PROVIDER` | enum | `off` | 否 | 否 | AI 伴读服务提供商（`off`, `dify`, `openai`） |
