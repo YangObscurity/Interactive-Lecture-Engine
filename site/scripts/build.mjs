@@ -14,7 +14,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const SITE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-export const DEFAULT_BUILD_HEAP_MB = 8192
+export const DEFAULT_BUILD_HEAP_MB = 16384
 const SMALL_HOST_THRESHOLD_MB = 6144
 
 function sampleWorkingSetMb(pid) {

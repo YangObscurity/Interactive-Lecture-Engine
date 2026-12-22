@@ -266,8 +266,8 @@ def main():
     print("\n### 5) verify")
     run(c, f"echo -n 'files='; find {webroot} -type f | wc -l; "
            f"echo -n 'g01 pages='; ls {webroot}/g01/*.html 2>/dev/null | wc -l; "
-           f"echo -n 'g02 gi-item (expect 12)='; "
-           f"grep -o gi-item {webroot}/g02/index.html | wc -l; "
+           f"echo -n 'g02 gp-lc (expect >=12)='; "
+           f"grep -o 'class=\"gp-lc\"' {webroot}/g02/index.html | wc -l; "
            f"echo -n 'g02 legacy gi-table (expect 0)='; "
            f"grep -o gi-table {webroot}/g02/index.html | wc -l; "
            f"echo -n 'charts='; ls {webroot}/charts/*.json 2>/dev/null | wc -l; "

@@ -8,6 +8,7 @@ import { createMessage } from '../../src/repo/aiMessages.js'
 import { upsertSession } from '../../src/repo/aiSessions.js'
 import { upsertProgress } from '../../src/repo/progress.js'
 import { upsertReviewChecklistBatch } from '../../src/repo/reviewChecklists.js'
+import { SERVICE_VERSION } from '../../src/version.js'
 
 function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -230,7 +231,7 @@ describe('Admin Telemetry & Health Integration Tests (M4c)', () => {
 
       expect(data.ok).toBe(true)
       expect(data.service).toBe('lecture-api')
-      expect(data.version).toBe('2026.11.21')
+      expect(data.version).toBe(SERVICE_VERSION)
       expect(typeof data.uptimeSeconds).toBe('number')
 
       // Checks

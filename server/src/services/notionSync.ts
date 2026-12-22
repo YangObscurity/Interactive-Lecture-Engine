@@ -16,7 +16,7 @@ import {
 } from '../repo/progress.js'
 import { getSetting, setSetting } from '../repo/siteSettings.js'
 import { resolveSiteDistDir } from '../tools/loader.js'
-import { atomicWriteJsonFile, resolveContentDir } from './contentSync.js'
+import { atomicWriteJsonFile, resolveContentDir, resolveWritableContentDir, resolveWritableDirectory } from './contentSync.js'
 
 const SERVICE_DIR = fileURLToPath(new URL('.', import.meta.url))
 const DEFAULT_SERVER_ROOT = resolve(SERVICE_DIR, '../..')
@@ -1781,23 +1781,32 @@ export async function executeNotionSync(
 
     // Apply 2: Atomically update runtime notion_knowledge_graph.json when configured/writable
     let graphUpdated = false
+    let graphFilePath = graphFileResolved
     let graphWarning: string | undefined = graphLoadWarning
 
     if (opts.updateGraphFile !== false) {
       if (graphLoadWarning) {
         graphWarning = `${graphLoadWarning}; skipped overwriting graph file to prevent data loss`
-      } else if (!graphFileResolved) {
-        graphWarning = 'notion_knowledge_graph.json path not resolved'
       } else {
-        const wrote = atomicWriteJsonFile(
-          dirname(graphFileResolved),
-          basename(graphFileResolved),
-          reconciled.nextGraph,
-        )
-        if (wrote) {
-          graphUpdated = true
+        const explicitGraph = opts.appConfig.notionGraphFile?.trim() && graphFileResolved
+        const writeDir = explicitGraph
+          ? resolveWritableDirectory(dirname(graphFileResolved), opts.appConfig)
+          : resolveWritableContentDir(opts.appConfig)
+        const writeName = explicitGraph ? basename(graphFileResolved) : 'graph/notion_knowledge_graph.json'
+        if (!writeDir) {
+          graphWarning = 'Set CONTENT_DIR or NOTION_GRAPH_FILE to an existing writable owner location. Bundled demo content is read-only.'
         } else {
-          graphWarning = `Failed to write ${graphFileResolved} (missing permissions or read-only filesystem)`
+          const wrote = atomicWriteJsonFile(
+            writeDir,
+            writeName,
+            reconciled.nextGraph,
+          )
+          if (wrote) {
+            graphUpdated = true
+            graphFilePath = resolve(writeDir, writeName)
+          } else {
+            graphWarning = 'Configured graph file could not be written (permissions or read-only filesystem)'
+          }
         }
       }
     }
@@ -1808,7 +1817,7 @@ export async function executeNotionSync(
       ...(truncated ? { truncated: true } : {}),
       progressUpsertedCount,
       graphUpdated,
-      graphFilePath: graphFileResolved,
+      graphFilePath,
       ...(graphWarning ? { graphWarning } : {}),
     }
 

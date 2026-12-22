@@ -35,12 +35,14 @@ const filter = reactive({ src: 'all' as 'all' | DevLogLine['src'], q: '', lv: { 
 const follow = ref(true)
 const paused = ref(false)
 const term = ref<HTMLElement | null>(null)
-let timer: ReturnType<typeof setInterval> | null = null
+let timer: ReturnType<typeof setTimeout> | undefined
+let disposed = false
 
 // Online logs state
 const onlineLogs = ref<OnlineLogEntry[]>([])
 const onlineLogsLoading = ref(false)
 const onlineLogsError = ref('')
+let onlineLogRequest = 0
 const onlineLogFilter = reactive({
   level: 'all',
   category: 'all',
@@ -55,9 +57,14 @@ const visible = computed(() =>
 const lastSync = computed(() => [...lines.value].reverse().find((l) => l.src === 'sync') ?? null)
 
 async function poll(): Promise<void> {
-  if (paused.value || dashboardState.mode !== 'dev') return
+  if (disposed || dashboardState.mode !== 'dev') return
+  if (!paused.value) await loadDevLogs()
+  if (!disposed) timer = setTimeout(() => void poll(), 1500)
+}
+
+async function loadDevLogs(): Promise<void> {
   const res = await dashboardClient.fetchDevLogs(last.value)
-  if (!res) return
+  if (!res || disposed) return
   if (res.lines.length) {
     lines.value = [...lines.value, ...res.lines].slice(-500)
     last.value = res.last
@@ -69,7 +76,8 @@ async function poll(): Promise<void> {
 }
 
 async function loadOnlineLogs(): Promise<void> {
-  if (!canAccessPage('runtime') || isDev.value) return
+  if (disposed || !canAccessPage('runtime') || isDev.value) return
+  const request = ++onlineLogRequest
   onlineLogsLoading.value = true
   onlineLogsError.value = ''
   const res = await dashboardClient.fetchOnlineLogs({
@@ -77,6 +85,7 @@ async function loadOnlineLogs(): Promise<void> {
     level: onlineLogFilter.level,
     category: onlineLogFilter.category,
   })
+  if (disposed || request !== onlineLogRequest) return
   onlineLogsLoading.value = false
   if (res.ok) {
     onlineLogs.value = res.logs
@@ -129,9 +138,9 @@ const procs = computed(() => {
 onMounted(async () => {
   if (dashboardState.mode === 'dev') {
     const rt = await dashboardClient.fetchRuntime()
+    if (disposed) return
     runtime.value = rt.devRuntime ?? null
-    await poll()
-    timer = setInterval(() => void poll(), 1500)
+    void poll()
   } else if (dashboardState.mode === 'online' && canAccessPage('runtime')) {
     const rt = await dashboardClient.fetchRuntime()
     if (rt.ok && rt.onlineRuntime) onlineRuntime.value = rt.onlineRuntime
@@ -139,7 +148,8 @@ onMounted(async () => {
   }
 })
 onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
+  disposed = true
+  clearTimeout(timer)
 })
 const statusText = (s: string) => (s === 'ok' ? t('dsh.rt.ok') : s === 'off' || s === 'disabled' ? t('dsh.rt.off') : s === 'degraded' ? t('dsh.rt.degraded') : t('dsh.rt.down'))
 const statusMark = (s: string) => (s === 'ok' ? 'ok' : s === 'off' || s === 'disabled' ? 'off' : s === 'degraded' ? 'warn' : 'bad')

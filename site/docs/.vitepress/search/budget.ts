@@ -6,7 +6,7 @@
  *   2. Every `search/<locale>/` manifest, title index and declared shard exists on disk cleanly.
  *   3. Actual disk byte sizes for root locale satisfy:
  *        - title index <= TITLE_INDEX_MAX_BYTES (1 MiB)
- *        - total of all shards <= SHARDS_TOTAL_MAX_BYTES (8 MiB)
+ *        - total of all shards <= SHARDS_TOTAL_MAX_BYTES (16 MiB)
  */
 import fs from 'node:fs'
 import path from 'node:path'

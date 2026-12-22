@@ -18,6 +18,7 @@ import {
   isWireProgress,
   isWireSession,
 } from './wireValidators.js'
+import { SERVICE_VERSION } from '../../src/version.js'
 
 // Top-level determination of target server mode (if external CONTRACT_BASE_URL is provided)
 const rawBaseUrl = process.env.CONTRACT_BASE_URL?.trim()
@@ -62,7 +63,7 @@ function runSharedContractSuite(getCtx: () => TestContext) {
       const body = (await res.json()) as Record<string, unknown>
       expect(body['ok']).toBe(true)
       expect(body['service']).toBe('lecture-api')
-      expect(body['version']).toBe('2026.11.21')
+      expect(body['version']).toBe(SERVICE_VERSION)
       expect(body['checks']).toEqual({
         db: 'ok',
         ai: 'off',
