@@ -74,7 +74,10 @@ export function parseDashboardHash(hash: string): ParsedHash {
     db: 'database',
     user: 'users',
   }
-  const page = (DASHBOARD_PAGES as readonly string[]).includes(p) ? (p as DashboardPageId) : alias[p] ?? 'overview'
+  const normalized = Object.hasOwn(alias, p) ? alias[p] : p
+  const page = (DASHBOARD_PAGES as readonly string[]).includes(normalized ?? '')
+    ? (normalized as DashboardPageId)
+    : 'overview'
   const tabs = PAGE_TABS[page] ?? []
   const aliasTab: Record<string, string> = {
     gallery: 'gallery',
@@ -83,7 +86,8 @@ export function parseDashboardHash(hash: string): ParsedHash {
     theme: 'theme',
     health: 'health',
   }
-  const wanted = tabs.includes(tab) ? tab : tabs.includes(aliasTab[p] ?? '') ? (aliasTab[p] as string) : null
+  const preferredTab = Object.hasOwn(aliasTab, p) ? aliasTab[p] : undefined
+  const wanted = tabs.includes(tab) ? tab : preferredTab && tabs.includes(preferredTab) ? preferredTab : null
   return { page, tab: wanted }
 }
 

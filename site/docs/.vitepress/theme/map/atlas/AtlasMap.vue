@@ -239,8 +239,9 @@ const drawn = computed(() => {
 const ariaLabel = computed(() => mapAriaLabel(lang.value, { groups: tree.value.groups.length, lectures: tree.value.lectures.length }))
 const svgLabel = computed(() => mapSvgLabel(lang.value))
 
+// The centre title is clipped outside layoutAtlas; a font change can change only that text.
 const labelsKey = computed(() =>
-  [layout.value.key, parts.value.center.impl, parts.value.cat.impl, parts.value.group.impl, parts.value.phase.impl, parts.value.lecture.impl].join('|'),
+  [layout.value.key, drawn.value.center.title, parts.value.center.impl, parts.value.cat.impl, parts.value.group.impl, parts.value.phase.impl, parts.value.lecture.impl].join('|'),
 )
 const stageProps = computed(() => ({ ariaLabel: ariaLabel.value, svgLabel: svgLabel.value, labelsKey: labelsKey.value, labelOptions }))
 
@@ -626,7 +627,7 @@ defineExpose({ layout, preset, choosePreset, fit })
       <component :is="parts.cat.component" v-for="p in drawn.cats" :key="p.id" v-memo="[parts.cat.impl, p.x0, p.xi, p.xo, p.w, p.y, p.label, p.labelW, p.caption, p.captionW, p.trunk, p.read, p.total, p.groups, p.innerX, p.outerX, p.zoneTop, p.zoneH, p.highlight, p.match]" v-bind="p" />
       <SlotList :items="drawn.links" :comp="parts.link.component" :key-of="linkKey" />
       <component :is="parts.center.component" v-bind="drawn.center" data-node="root" data-slot="AtlasCenter" :data-slot-impl="parts.center.impl" />
-      <component :is="parts.group.component" v-for="p in drawn.groups" :key="p.id" v-memo="[parts.group.impl, p.x0, p.xi, p.xo, p.w, p.y, p.title, p.progress, p.ticks, p.stripFrom, p.stripCol, p.open, p.read, p.reading, p.highlight, p.match]" v-bind="p" />
+      <component :is="parts.group.component" v-for="p in drawn.groups" :key="p.id" v-memo="[parts.group.impl, p.x0, p.xi, p.xo, p.w, p.y, p.title, p.idW, p.titleW, p.progress, p.ticks, p.stripFrom, p.stripCol, p.open, p.read, p.reading, p.highlight, p.match]" v-bind="p" />
       <SlotList :items="drawn.phases" :comp="parts.phase.component" :key-of="nodeKey" />
       <SlotList :items="drawn.lecs" :comp="parts.lecture.component" :key-of="nodeKey" />
       <text v-for="b in drawn.bigs" :key="b.id" v-memo="[b.x, b.y, b.anchor, b.size, b.text]" class="am-big" data-label-kind="big" :x="b.x" :y="b.y" :text-anchor="b.anchor" :style="{ fontSize: `${b.size}px` }">{{ b.text }}</text>

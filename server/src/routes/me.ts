@@ -268,13 +268,23 @@ export function createMeRouter(config: AppConfig, db: Db): Hono<AppEnv> {
     }
 
     const newHash = await hashPassword(newPassword)
-    await db.query(
-      `UPDATE auth_users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
-      [newHash, userId],
-    )
+    const changed = await db.tx(async (tx) => {
+      const result = await tx.query(
+        `UPDATE auth_users SET password_hash = $1, updated_at = NOW()
+         WHERE id = $2 AND password_hash = $3 AND disabled = FALSE`,
+        [newHash, userId, userRow.password_hash],
+      )
+      if (result.rowCount === 0) return false
 
-    const currentSessionId = c.get('sessionId')
-    await revokeOtherSessions(db, userId, currentSessionId ?? undefined)
+      await revokeOtherSessions(tx, userId, c.get('sessionId') ?? undefined)
+      return true
+    })
+    if (!changed) {
+      return c.json(
+        { error: 'credentials_changed', message: 'Credentials changed while the request was in progress' },
+        409,
+      )
+    }
 
     return c.json({ ok: true }, 200)
   }

@@ -42,13 +42,13 @@ afterEach(() => {
 })
 
 describe('CONFIG_SCHEMA invariants', () => {
-  it('defines all 55 settings with unique names, Chinese descriptions, and safe secret defaults', () => {
-    expect(CONFIG_SCHEMA).toHaveLength(55)
+  it('defines all 57 settings with unique names, descriptions, and safe secret defaults', () => {
+    expect(CONFIG_SCHEMA).toHaveLength(57)
 
     const names = new Set(CONFIG_SCHEMA.map((s) => s.name))
     const configKeys = new Set(CONFIG_SCHEMA.map((s) => s.configKey))
-    expect(names.size).toBe(55)
-    expect(configKeys.size).toBe(55)
+    expect(names.size).toBe(57)
+    expect(configKeys.size).toBe(57)
 
     for (const spec of CONFIG_SCHEMA) {
       expect(spec.description.length).toBeGreaterThan(0)

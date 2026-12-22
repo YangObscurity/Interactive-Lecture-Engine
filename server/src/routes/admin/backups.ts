@@ -1,16 +1,23 @@
 import { createHash, randomBytes } from 'node:crypto'
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
-  readFileSync,
+  readSync,
+  realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, resolve, sep } from 'node:path'
-import { gunzipSync, gzipSync } from 'node:zlib'
+import { open } from 'node:fs/promises'
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
+import { promisify } from 'node:util'
+import { gunzip, gzip } from 'node:zlib'
 import { Hono } from 'hono'
 import type { AppEnv } from '../../app.js'
 import { resolveBackupDir } from '../../db/backupDir.js'
@@ -27,15 +34,53 @@ function formatStamp(): string {
   return `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`
 }
 
+const ARCHIVE_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+const zip = promisify(gzip)
+const unzip = promisify(gunzip)
+
+function isArchive(name: string): boolean {
+  return name.endsWith('.json.gz') || name.endsWith('.tar.gz')
+}
+
+function inside(parent: string, child: string): boolean {
+  const rel = relative(parent, child)
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)
+}
+
 function resolveSafeArchivePath(backupDir: string, candidate: string): string | null {
-  const trimmed = candidate.trim()
-  if (!trimmed) return null
   const baseDir = resolve(backupDir)
-  const resolved = resolve(baseDir, trimmed)
-  if (resolved !== baseDir && !resolved.startsWith(baseDir + sep)) {
+  const resolved = resolve(baseDir, candidate.trim())
+  if (!isArchive(resolved) || !inside(baseDir, resolved)) return null
+
+  try {
+    const entry = lstatSync(resolved, { throwIfNoEntry: false })
+    if (!entry) return resolved
+    if (!entry.isFile() || !inside(realpathSync(baseDir), realpathSync(resolved))) return null
+    return resolved
+  } catch {
     return null
   }
-  return resolved
+}
+
+function readChecksum(path: string): { present: boolean; expected: string | null } {
+  let fd: number | undefined
+  try {
+    fd = openSync(path, ARCHIVE_FLAGS)
+    const stat = fstatSync(fd)
+    if (!stat.isFile() || stat.size > 1024) return { present: true, expected: null }
+    const content = Buffer.alloc(1024)
+    const length = readSync(fd, content, 0, content.length, 0)
+    const value = content.toString('utf8', 0, length).trim().split(/\s+/)[0] ?? ''
+    return { present: true, expected: /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : null }
+  } catch (err) {
+    return {
+      present: (err as NodeJS.ErrnoException).code !== 'ENOENT',
+      expected: null,
+    }
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
 }
 
 export function createAdminBackupsRouter(db: Db): Hono<AppEnv> {
@@ -48,24 +93,22 @@ export function createAdminBackupsRouter(db: Db): Hono<AppEnv> {
       return c.json({ ok: true, backupDir: dir, backups: [] }, 200)
     }
 
-    const entries = readdirSync(dir)
-      .filter((name) => name.endsWith('.json.gz') || name.endsWith('.tar.gz'))
+    const entries = readdirSync(dir, { withFileTypes: true })
+      .filter((item) => item.isFile() && isArchive(item.name))
+      .map((item) => item.name)
       .sort()
       .reverse()
-      .map((filename) => {
+      .flatMap((filename) => {
         const fullPath = resolve(dir, filename)
-        const st = statSync(fullPath)
-        const shaPath = `${fullPath}.sha256`
-        const sha256 = existsSync(shaPath)
-          ? readFileSync(shaPath, 'utf8').trim().split(/\s+/)[0] ?? null
-          : null
-        return {
+        const st = lstatSync(fullPath, { throwIfNoEntry: false })
+        if (!st?.isFile()) return []
+        return [{
           filename,
           kind: filename.endsWith('.tar.gz') ? ('physical-tar' as const) : ('logical-json' as const),
           sizeBytes: st.size,
-          sha256,
+          sha256: readChecksum(`${fullPath}.sha256`).expected,
           createdAt: st.mtime.toISOString(),
-        }
+        }]
       })
 
     return c.json({ ok: true, backupDir: dir, backups: entries }, 200)
@@ -74,7 +117,7 @@ export function createAdminBackupsRouter(db: Db): Hono<AppEnv> {
   router.post('/', async (c) => {
     c.header('Cache-Control', 'no-store')
     const dir = getBackupDir()
-    mkdirSync(dir, { recursive: true })
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
 
     const {
       dialect,
@@ -152,21 +195,31 @@ export function createAdminBackupsRouter(db: Db): Hono<AppEnv> {
       },
     }
 
-    const gzBuf = gzipSync(Buffer.from(JSON.stringify(snapshotPayload), 'utf8'))
+    const payload = JSON.stringify(snapshotPayload)
+    if (Buffer.byteLength(payload) > MAX_ARCHIVE_BYTES) {
+      return c.json({ error: 'archive_too_large', message: 'Use the backup CLI for large databases' }, 413)
+    }
+    const gzBuf = await zip(payload)
+    if (gzBuf.length > MAX_ARCHIVE_BYTES) {
+      return c.json({ error: 'archive_too_large', message: 'Use the backup CLI for large databases' }, 413)
+    }
     const sha256 = createHash('sha256').update(gzBuf).digest('hex')
-    const filename = `lecture-api-backup-${formatStamp()}-${randomBytes(3).toString('hex')}.json.gz`
+    const filename = `lecture-api-backup-${formatStamp()}-${randomBytes(6).toString('hex')}.json.gz`
     const archivePath = resolve(dir, filename)
-    const tmpPath = `${archivePath}.tmp.${randomBytes(4).toString('hex')}`
+    const tmpPath = `${archivePath}.tmp`
+    const checksumPath = `${archivePath}.sha256`
+    const tmpChecksum = `${checksumPath}.tmp`
     try {
-      writeFileSync(tmpPath, gzBuf)
+      writeFileSync(tmpPath, gzBuf, { mode: 0o600, flag: 'wx' })
+      writeFileSync(tmpChecksum, `${sha256}  ${filename}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+      renameSync(tmpChecksum, checksumPath)
       renameSync(tmpPath, archivePath)
     } catch (err) {
       rmSync(tmpPath, { force: true })
+      rmSync(tmpChecksum, { force: true })
+      rmSync(checksumPath, { force: true })
       throw err
     }
-
-    const checksumPath = `${archivePath}.sha256`
-    writeFileSync(checksumPath, `${sha256}  ${filename}\n`, 'utf8')
 
     serverLogBuffer.add({
       level: 'info',
@@ -226,32 +279,61 @@ export function createAdminBackupsRouter(db: Db): Hono<AppEnv> {
       return c.json({ error: 'not_found', message: 'Backup archive not found' }, 404)
     }
 
-    const rawBytes = readFileSync(resolvedPath)
-    const shaPath = `${resolvedPath}.sha256`
-    if (existsSync(shaPath)) {
-      const expectedSha = readFileSync(shaPath, 'utf8').trim().split(/\s+/)[0]?.toLowerCase()
-      const actualSha = createHash('sha256').update(rawBytes).digest('hex').toLowerCase()
-      if (!expectedSha || actualSha !== expectedSha) {
-        return c.json({ error: 'checksum_mismatch', message: 'Backup archive checksum verification failed' }, 400)
-      }
-    }
+    const checksum = readChecksum(`${resolvedPath}.sha256`)
+    const mismatch = () =>
+      c.json({ error: 'checksum_mismatch', message: 'Backup archive checksum verification failed' }, 400)
+    if (checksum.present && !checksum.expected) return mismatch()
 
-    const parsedSummary: Record<string, number> = {}
+    const parsedSummary: Record<string, number> = Object.create(null) as Record<string, number>
+    const hash = createHash('sha256')
     try {
-      const plain = gunzipSync(rawBytes)
-      if (resolvedPath.endsWith('.json.gz')) {
-        const parsed = JSON.parse(plain.toString('utf8')) as {
-          format?: string
-          tables?: Record<string, unknown[]>
+      const archive = await open(resolvedPath, ARCHIVE_FLAGS)
+      try {
+        const stat = await archive.stat()
+        if (!stat.isFile()) {
+          return c.json({ error: 'invalid_archive_format', message: 'Backup must be a regular archive file' }, 400)
         }
-        if (parsed.format !== 'lecture-api-logical-backup-v1' || !parsed.tables) {
-          return c.json({ error: 'invalid_archive_format', message: 'Unsupported logical backup format' }, 400)
+        if (stat.size > MAX_ARCHIVE_BYTES) {
+          return c.json({ error: 'archive_too_large', message: 'Use the restore CLI for large backups' }, 413)
         }
-        for (const [k, v] of Object.entries(parsed.tables)) {
-          parsedSummary[k] = Array.isArray(v) ? v.length : 0
+        // Bound the descriptor read as well as the initial stat, including a file that grows.
+        const chunks: Buffer[] = []
+        let bytes = 0
+        for await (const chunk of archive.createReadStream({ autoClose: false })) {
+          const data = chunk as Buffer
+          bytes += data.length
+          if (bytes > MAX_ARCHIVE_BYTES) {
+            return c.json({ error: 'archive_too_large', message: 'Use the restore CLI for large backups' }, 413)
+          }
+          chunks.push(data)
         }
+        const raw = Buffer.concat(chunks, bytes)
+        hash.update(raw)
+        if (checksum.expected && hash.digest('hex') !== checksum.expected) return mismatch()
+        const plain = await unzip(raw, { maxOutputLength: MAX_ARCHIVE_BYTES })
+        if (resolvedPath.endsWith('.json.gz')) {
+          const parsed = JSON.parse(plain.toString('utf8')) as {
+            format?: string
+            tables?: Record<string, unknown[]>
+          } | null
+          if (parsed?.format !== 'lecture-api-logical-backup-v1' ||
+            !parsed.tables || typeof parsed.tables !== 'object' || Array.isArray(parsed.tables)) {
+            return c.json({ error: 'invalid_archive_format', message: 'Unsupported logical backup format' }, 400)
+          }
+          for (const [k, v] of Object.entries(parsed.tables)) {
+            parsedSummary[k] = Array.isArray(v) ? v.length : 0
+          }
+        }
+      } finally {
+        await archive.close()
       }
-    } catch {
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') {
+        return c.json({ error: 'archive_too_large', message: 'Use the restore CLI for large backups' }, 413)
+      }
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return c.json({ error: 'not_found', message: 'Backup archive not found' }, 404)
+      }
       return c.json({ error: 'corrupt_archive', message: 'Backup archive failed decompression or parsing' }, 400)
     }
 
@@ -267,7 +349,8 @@ export function createAdminBackupsRouter(db: Db): Hono<AppEnv> {
         ok: true,
         dryRun,
         filename: basename(resolvedPath),
-        verifiedChecksum: existsSync(shaPath),
+        verifiedChecksum: checksum.present,
+        validationOnly: true,
         tableCounts: parsedSummary,
         message: 'Backup archive verified successfully',
       },

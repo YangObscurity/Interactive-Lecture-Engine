@@ -29,6 +29,25 @@
   - **每用户限流**（进程内存，重启清零）：AI 每分钟、每日、并发流；写请求每分钟。`AUTH_ADAPTER=none` 时 AI 路由默认关闭（`AI_ALLOW_ANONYMOUS=true` 才开放）。每次 AI 调用一行结构化访问日志（哈希用户 ID，不含提示词与密钥）。
 - **身份认证与账户自助 API** (`/api/auth/*`, `/api/me/*`)：支持 `none`、`trusted-header`、`local`（邮箱密码与原生 WebAuthn Passkey，HttpOnly Cookie 会话）与 `hybrid`（网关头优先、本地会话回落）四种适配器。公开只读 `/api/auth/session` 返回当前身份摘要；`/api/auth/status`、`/api/auth/methods`、`/api/auth/bootstrap`、`/api/auth/login`、`/api/auth/logout` 与 `/api/auth/methods/passkey/login/*` 负责认证生命周期；`/api/me/*` 提供个人学习概览、JSON 导出、改密、Passkey 凭据与多端会话管理。
 - **管理端与后台运维 API** (`/api/admin/*`)：按角色分层开放。`author` 与 `admin` 可访问内容概览、契约检查、图包清单、站点文案与 AI 伴读提示词（`/api/admin/overview`, `/checks`, `/figures`, `/texts`, `/companion`）；`admin` 独占系统健康检查、AI 工具开关与外部 MCP 发现、用户角色与状态管理、访问档与外观设置、运行状态与内存日志、备份快照创建与只读校验（`npm run db:backup` / `npm run db:restore`），以及在线数据库引擎探测、迁移、热切换、跨库迁移与 6 张白名单表 CRUD（`/api/admin/health`, `/ai-tools`, `/users`, `/access`, `/look`, `/runtime`, `/logs`, `/backups`, `/db`）。修改构建输入类设置后会写入 `site_settings`（挂载可写 `CONTENT_DIR` 时同步写盘），并返回非阻塞的 `rebuild_required` 提示。
+### Dashboard backups and credential updates
+
+Set `BACKUP_DIR` in the server process environment to an absolute directory for Dashboard archives; the default is `server/backups`. Newly created directories use mode `0700`, and snapshot/checksum files use `0600` on systems with POSIX permissions. Existing directory permissions are retained. Snapshots include application settings, progress and AI messages and must be stored privately; the user summary excludes password hashes, credentials and session tokens.
+
+`POST /api/admin/backups/restore` is a **read-only validation endpoint**. It returns `validationOnly: true`, including when a client sends `dryRun: false`; it never imports rows or changes the running database. Actual backup and restore operations remain available through `npm run db:backup` and `npm run db:restore`. The Dashboard accepts only regular `.json.gz` and `.tar.gz` files inside `BACKUP_DIR`; archive symlinks and paths resolving outside the directory are rejected. An optional `.sha256` sidecar must be a regular file containing a valid matching checksum. A missing sidecar is reported as `verifiedChecksum: false`.
+
+Dashboard snapshot creation and archive validation are limited to **64 MiB** of compressed data and **64 MiB** of decompressed data. Larger inputs return `413 archive_too_large`; use the CLI for larger databases. Compression and decompression run asynchronously. Logical JSON validation checks the format and table map and returns row counts. Physical archive validation checks gzip integrity and an optional checksum; it does not inspect tar members or establish that a database can be restored.
+
+Password login rechecks the verified credential and account state in the transaction that creates the session. Password changes commit the replacement credential and revocation of other sessions together. If the credential changes while a request is in progress, login returns `401 invalid_credentials` and a competing password change returns `409 credentials_changed`; sign in with the current credential before retrying.
+
+### Dashboard content writes
+
+Dashboard settings always retain their database persistence. Saving a JSON file also requires an **explicit, existing, writable owner directory**: set `CONTENT_DIR=/absolute/path/to/user-content` in the server environment or `.env`. `LECTURE_CONTENT_DIR` is a compatibility alias; `CONTENT_DIR` takes precedence, including an explicitly empty value. Relative directory values resolve from the engine checkout root, independently of the server's working directory.
+
+Automatic read discovery never grants disk-write permission. A missing root is not created, and a directory symlink inside the owner root cannot redirect a write outside it. The bundled `templates/demo-content` tree, its subdirectories and canonical aliases remain read-only. `LECTURE_DEMO=1` disables content-file writes even when a writable owner directory is configured. Configure the content root in both the site build and server when they run in separate processes.
+
+The save response reports `persistence.mode: "db"` and `diskWarning` when the database save succeeded without a file save. A `rebuild_required` effect still means the owner must rebuild after exporting or saving the new build inputs. Reading a fallback directory does not make a later save silently overwrite it.
+
+Local graph updates follow the same rule: either configure `CONTENT_DIR` (writes `graph/notion_knowledge_graph.json`) or explicitly configure `NOTION_GRAPH_FILE` with an existing writable parent directory. A graph discovered only in built output is a read source. It is never implicitly overwritten. Demo mode and the bundled-demo restriction also apply to an explicitly configured graph file.
 - **健康检查 API** (`/api/health`)：实时探测底层 PostgreSQL 连通性、迁移状态以及可选的 Notion 同步与 AI 代理服务状态（数据库响应超 1.5 秒自动标记为 `degraded`）。
 - **零额外依赖的本地开发**：除了生产级 PostgreSQL，内置支持 `@electric-sql/pglite` 内存数据库与嵌入式目录存储，开箱即用，无需安装本地 Docker 或外部数据库。
 
@@ -248,6 +267,8 @@ npm run db:reassign -- --from <源用户ID> --to <目标用户ID> [--yes]
 | `AI_ACCESS_LOG` | boolean | `true` | 否 | 否 | AI 调用结构化访问日志 |
 | `AI_PROMPTS_FILE` | string | - | 否 | 否 | 伴读系统提示词与快捷动作 JSON 路径 |
 | `SITE_DIST_DIR` | string | - | 否 | 否 | 站点构建产物目录（读取 `tools/tiers.json`、各档 `concepts.json` / `lectures.json`） |
+| `CONTENT_DIR` | string | - | 否 | 否 | 显式可写用户内容根；相对引擎根解析，优先于 `LECTURE_CONTENT_DIR`；空值禁写 |
+| `LECTURE_DEMO` | enum | 空 | 否 | 否 | `1` 禁止内容文件写入；`0` 或空值不强制演示模式 |
 | `AI_TOOLS_FILE` | string | - | 否 | 否 | 工具与外部 MCP 配置 `ai-tools.json` 路径（未设时优先走站点 `content/paths.mts`） |
 | `AI_TOOL_TIMEOUT_MS` | int | `8000` | 否 | 否 | 单次工具调用超时毫秒数（100–120000） |
 | `AI_TOOL_MAX_RESULT_BYTES` | int | `24000` | 否 | 否 | 单次工具返回结果 UTF-8 字节上限（256–1048576） |

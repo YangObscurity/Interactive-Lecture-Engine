@@ -1,6 +1,6 @@
 {
   "name": "lecture-api",
-  "version": "2026.11.21",
+  "version": "2026.12.22",
   "private": true,
   "type": "module",
   "description": "Lecture site progress, identity, and health API service",

@@ -504,18 +504,33 @@ export function createAuthRouter(
       )
     }
 
-    const authenticatedUser = authOutcome.user
-    await db.query(`UPDATE auth_users SET last_login_at = NOW() WHERE id = $1`, [authenticatedUser.id])
+    const login = await db.tx(async (tx) => {
+      // Recheck the credential used for verification while holding the user row lock.
+      // Password changes and account disablement update this same row before revoking sessions.
+      const matched = await tx.query<Pick<typeof authOutcome.user, 'id' | 'username' | 'email' | 'display_name' | 'roles'>>(
+        `UPDATE auth_users SET last_login_at = NOW()
+         WHERE id = $1 AND password_hash = $2 AND disabled = FALSE
+         RETURNING id, username, email, display_name, roles`,
+        [authOutcome.user.id, authOutcome.user.password_hash],
+      )
+      const authenticatedUser = matched.rows[0]
+      if (!authenticatedUser) return null
 
-    const sess = await createSessionRow(db, {
-      userId: authenticatedUser.id,
-      authMethod: 'password',
-      rememberMe,
-      userAgent: c.req.header('user-agent'),
-      ipAddress: c.req.header('x-forwarded-for') || '',
-      sessionTtlHours: config.sessionTtlHours,
-      rememberMeDays: config.rememberMeDays,
+      const sess = await createSessionRow(tx, {
+        userId: authenticatedUser.id,
+        authMethod: 'password',
+        rememberMe,
+        userAgent: c.req.header('user-agent'),
+        ipAddress: c.req.header('x-forwarded-for') || '',
+        sessionTtlHours: config.sessionTtlHours,
+        rememberMeDays: config.rememberMeDays,
+      })
+      return { authenticatedUser, sess }
     })
+    if (!login) {
+      return c.json({ error: 'invalid_credentials', message: 'Invalid username or password' }, 401)
+    }
+    const { authenticatedUser, sess } = login
 
     const secure = isSecureConnection(config.authCookieSecure, c.req.url, (n) => c.req.header(n))
     const cookie = serializeSessionCookie(config.authCookieName, sess.rawToken, {

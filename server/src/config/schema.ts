@@ -102,6 +102,9 @@ export interface AppConfig {
   aiAccessLog: boolean
   aiPromptsFile: string | null
   siteDistDir: string | null
+  /** Explicit owner root. null means an explicitly empty setting; undefined means absent. */
+  contentDir?: string | null
+  contentDemo?: '0' | '1'
   aiToolsFile: string | null
   aiToolTimeoutMs: number
   aiToolMaxResultBytes: number
@@ -977,6 +980,28 @@ export const CONFIG_SCHEMA: readonly SettingSpec[] = [
     description: '站点构建产物目录路径（用于加载 tools/tiers.json、concepts.json、lectures.json）；留空时默认使用 ../site/docs/.vitepress/dist',
     example: '../site/docs/.vitepress/dist',
     validator: validateNoControlChars,
+  },
+  {
+    name: 'CONTENT_DIR',
+    configKey: 'contentDir',
+    group: 'ops',
+    type: 'string',
+    required: false,
+    secret: false,
+    description: 'Dashboard 文件写入使用的现有可写用户目录；相对路径以引擎仓库根为准。未配置不自动写入；兼容 LECTURE_CONTENT_DIR，显式空值优先并禁止写入',
+    validator: validateNoControlChars,
+  },
+  {
+    name: 'LECTURE_DEMO',
+    configKey: 'contentDemo',
+    group: 'ops',
+    type: 'enum',
+    values: ['', '0', '1'],
+    default: '',
+    required: false,
+    secret: false,
+    description: '设置为 1 强制只读演示模式并禁止 Dashboard 内容文件写入；留空不强制演示模式',
+    validator: (value) => value === '0' || value === '1' ? null : '仅接受 0 或 1',
   },
   {
     name: 'AI_TOOLS_FILE',

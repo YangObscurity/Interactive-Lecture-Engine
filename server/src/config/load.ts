@@ -188,6 +188,10 @@ export function loadConfig(
       raw = undefined
     }
 
+    if (spec.name === 'CONTENT_DIR' && raw === undefined) {
+      raw = env.LECTURE_CONTENT_DIR ?? dotenv.LECTURE_CONTENT_DIR
+    }
+
     const candidate = spec.preserveWhitespace ? raw : raw?.trim()
     const isEmpty = candidate === undefined || candidate === ''
 
@@ -313,6 +317,7 @@ export function loadConfig(
 
   const rawRoleMap = (resolved.get('AUTH_ROLE_MAP') as string | undefined) ?? ''
   const { map: authRoleMap } = parseRoleMap(rawRoleMap)
+  const contentDirRaw = env.CONTENT_DIR ?? dotenv.CONTENT_DIR ?? env.LECTURE_CONTENT_DIR ?? dotenv.LECTURE_CONTENT_DIR
 
   return {
     databaseUrl: resolved.get('DATABASE_URL') as string,
@@ -366,6 +371,8 @@ export function loadConfig(
     aiAccessLog: resolved.get('AI_ACCESS_LOG') === undefined ? true : Boolean(resolved.get('AI_ACCESS_LOG')),
     aiPromptsFile: (resolved.get('AI_PROMPTS_FILE') as string | null) ?? null,
     siteDistDir: (resolved.get('SITE_DIST_DIR') as string | null) ?? null,
+    ...(contentDirRaw !== undefined ? { contentDir: contentDirRaw.trim() || null } : {}),
+    ...(resolved.get('LECTURE_DEMO') ? { contentDemo: resolved.get('LECTURE_DEMO') as '0' | '1' } : {}),
     aiToolsFile: (resolved.get('AI_TOOLS_FILE') as string | null) ?? null,
     aiToolTimeoutMs: (resolved.get('AI_TOOL_TIMEOUT_MS') as number | undefined) ?? 8000,
     aiToolMaxResultBytes: (resolved.get('AI_TOOL_MAX_RESULT_BYTES') as number | undefined) ?? 24000,
