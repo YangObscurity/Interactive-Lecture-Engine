@@ -7,7 +7,7 @@
  */
 
 export const TITLE_INDEX_MAX_BYTES = 1024 * 1024 // 1 MiB for root locale title index
-export const SHARDS_TOTAL_MAX_BYTES = 8 * 1024 * 1024 // 8 MiB across all root body shards
+export const SHARDS_TOTAL_MAX_BYTES = 16 * 1024 * 1024 // 16 MiB across all root body shards
 
 export interface TitleIndexGroup {
   id: string
@@ -25,7 +25,7 @@ export type CompactHeading = readonly [number, string] | readonly [number, strin
 
 /**
  * Compact tuple for one indexed page inside `titles.json`:
- * `[groupIdx, lectureNo, code, url, displayTitle, headings, aliases?, conceptGroups?]`.
+ * `[groupIdx, lectureNo, code, url, displayTitle, headings, aliases?, conceptGroups?, untranslated?]`.
  */
 export type CompactTitlePage = readonly [
   number,
@@ -36,6 +36,7 @@ export type CompactTitlePage = readonly [
   readonly CompactHeading[],
   (readonly string[])?,
   (readonly string[])?,
+  true?,
 ]
 
 export interface TitleIndexFile {
@@ -105,9 +106,9 @@ export function slugifyHeading(str: string): string {
     .toLowerCase()
 }
 
-/** Strip `"第N讲 · "` prefix when `.no` column already displays the lecture number. */
+/** Strip the Chinese or English lecture number where the UI displays it separately. */
 export function stripLectureTitlePrefix(title: string): string {
-  return title.replace(/^\s*第\s*\d+\s*讲\s*[·:：—-]\s*/, '').trim() || title.trim()
+  return title.replace(/^\s*(?:第\s*\d+\s*讲|(?:[A-Za-z]+\s+)?Lecture\s+\d+)\s*[·:：—–-]\s*/i, '').trim() || title.trim()
 }
 
 /** Expand compact heading tuples back into full headings with hierarchical breadcrumb paths and resolved slugs. */

@@ -31,6 +31,8 @@ export interface CanvasLectureRef {
   id: string
   n: number
   title: string
+  titleLang?: string
+  untranslated?: true
   link: string
   groupId: string
 }
@@ -65,7 +67,7 @@ export function buildCanvasIndex(cur: CurriculumData, edgesOverride?: ReadonlyAr
     groupsById.set(g.id, g)
     if (g.category && !catNameBySlot.has(g.catSlot)) catNameBySlot.set(g.catSlot, g.category)
     for (const l of g.lectures) {
-      byId.set(l.id, { id: l.id, n: l.n, title: l.title, link: l.link, groupId: g.id })
+      byId.set(l.id, { id: l.id, n: l.n, title: l.title, link: l.link, groupId: g.id, ...(l.titleLang ? { titleLang: l.titleLang } : {}), ...(l.untranslated ? { untranslated: l.untranslated } : {}) })
     }
   }
   const pre = new Map<string, string[]>()

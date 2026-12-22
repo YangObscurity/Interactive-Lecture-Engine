@@ -62,6 +62,8 @@ export interface FiguresMarkdownOptions {
   groupDirs: readonly string[]
   groupIdByDir: ReadonlyMap<string, string>
   localeKeys: readonly string[]
+  /** Language of unprefixed pages; defaults to Chinese for older plugin callers. */
+  rootLang?: 'zh-CN' | 'en'
   accessPlan: AccessPlan
   isBuild: boolean
   /** How fenced mermaid blocks participate in per-page figure numbering (default matches CHART_INLINE_MERMAID). */
@@ -269,7 +271,7 @@ export function createFiguresMarkdownPlugin(opts: FiguresMarkdownOptions) {
       if (!relPath) return
 
       const pageGroup = resolveGroupForPage(relPath, opts.groupDirs, opts.localeKeys)
-      const localeKey = pageLocaleKey(relPath, opts.localeKeys)
+      const localeKey = pageLocaleKey(relPath, opts.localeKeys) || (opts.rootLang === 'en' ? 'en' : '')
 
       const numberByKey = new Map<string, { num: number; kind: FigureKind; entry: FigureEntry; group: string; targetTier: string }>()
       // one shared sequence for charts and figures, one for tables (figures/numbering.ts)

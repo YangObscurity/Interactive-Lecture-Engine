@@ -21,21 +21,19 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveContent, type ContentPaths, type ResolveContentOptions } from '../../docs/.vitepress/content/paths.mts'
 import { loadTsModule } from '../../docs/.vitepress/content/ts-loader.mts'
+import { LANG_CODES, localeKeyOf } from '../../docs/.vitepress/i18n/langs.ts'
+
+/** Language prefixes come from the same registry as config, navigation and the translation scanner. */
+export const TRANSLATION_LOCALE_KEYS: ReadonlySet<string> = new Set(LANG_CODES.map(localeKeyOf))
 
 export const ENGINE_COLLISION_NAMES = new Set([
   'index.md',
   'dashboard.md',
   'concepts',
-  'en',
+  ...TRANSLATION_LOCALE_KEYS,
   'public',
   '.vitepress',
 ])
-
-/**
- * Translation trees: `lectures/<key>/<group dir>/Lxx.md` -> `site/docs/<key>/<group dir>/Lxx.md` (docs-dev/I18N.md).
- * `en` is the only non-root locale the engine ships today (`zh-CN` is always the root language).
- */
-export const TRANSLATION_LOCALE_KEYS: ReadonlySet<string> = new Set(['en'])
 
 /** Engine pages inside a language folder (`site/docs/en/index.md`, `dashboard.md`, the `[group]` route) a translation may not replace. */
 export const TRANSLATION_COLLISION_NAMES = new Set(['index.md', 'dashboard.md', 'concepts', 'public', '.vitepress'])

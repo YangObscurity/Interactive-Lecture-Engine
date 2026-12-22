@@ -48,6 +48,7 @@ import { splitCurriculum, type CurriculumSlice } from '../curriculum/split.ts'
 import type { CurriculumBuild } from '../curriculum/data.ts'
 import { contentForDocsRoot, loadConceptRecords, scanLectureFiles } from '../concepts/node.mts'
 import { conceptTierChunkPattern } from '../concepts/access.ts'
+import type { BuildSearchOptions } from '../search/indexBuilder.ts'
 
 type Rec = Record<string, unknown>
 
@@ -173,6 +174,9 @@ export interface ApplyAccessInput {
    * that do not build a curriculum are unaffected.
    */
   curriculum?: () => CurriculumBuild
+  /** Use the same options for the tiered dev routes as for the production search artifacts. */
+  searchOptions?: (base: string, cleanUrls: boolean) => BuildSearchOptions
+  searchMetadataFile?: string
 }
 
 /** The curriculum slice of one tier and one locale bucket (empty when the tier owns no group of it). Pure; exported for tests and the dev server. */

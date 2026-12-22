@@ -17,6 +17,7 @@ import { useProgress } from '../../progress/useProgress'
 import { slotRuntime } from '../../slots'
 import type { AtlasStatus } from '../../slots/registry.ts'
 import { useT } from '../../../i18n/useT.ts'
+import { getRootLang, langLabel } from '../../../i18n/index.ts'
 import MapInfoPanel from '../MapInfoPanel.vue'
 import MapStage from '../MapStage.vue'
 import { mapAriaLabel, mapSvgLabel } from '../aria'
@@ -465,11 +466,11 @@ function onDblclick(ev: MouseEvent): void {
   })
 }
 
-function nodeName(node: AtlasNode): string {
+function nodeName(node: AtlasNode, name = node.name): string {
   if (node.kind === 'cat') return node.name || t('atlas.uncategorised')
-  if (node.kind === 'group') return t('atlas.node.group', { id: node.id, title: node.name })
+  if (node.kind === 'group') return t('atlas.node.group', { id: node.id, title: name })
   if (node.kind === 'stage') return t('atlas.node.stage', { id: node.group?.id ?? '', label: layout.value.all.get(node.id)?.label ?? node.name })
-  return t('atlas.node.lecture', { group: node.group?.id ?? '', n: node.lecture?.n ?? 0, title: node.name })
+  return t('atlas.node.lecture', { group: node.group?.id ?? '', n: node.lecture?.n ?? 0, title: name })
 }
 
 function depSection(ids: readonly string[], tone: 'pre' | 'post'): MapInfoContent['sections'] {
@@ -487,24 +488,30 @@ function infoFor(node: AtlasNode, part: string | null): MapInfoContent {
   const open = L?.open === true
   const action = t(open ? 'atlas.act.close' : 'atlas.act.open')
   const counts0 = counts.value.get(node.id) ?? { read: 0, reading: 0 }
+  const titleLang = node.nameLang ?? (node.lecture?.untranslated ? getRootLang() : undefined)
+  const title = titleLang
+    ? { title: node.name, titleLang, titlePrefix: node.kind === 'cat' ? undefined : nodeName(node, '') }
+    : { title: nodeName(node) }
   if (part === 'toggle' || part === 'strip') {
-    return { title: nodeName(node), lines: [t(node.kind === 'group' ? 'atlas.tip.toggleGroup' : 'atlas.tip.toggleStage', { action })] }
+    return { ...title, lines: [t(node.kind === 'group' ? 'atlas.tip.toggleGroup' : 'atlas.tip.toggleStage', { action })] }
   }
   if (node.kind === 'lec') {
     const pre = tree.value.pre.get(node.id) ?? []
     const post = tree.value.post.get(node.id) ?? []
     const status = t(`atlas.status.${statuses.value.get(node.id) ?? 'unread'}` as 'atlas.status.read')
     const line = pre.length + post.length > 0 ? t('atlas.tip.lecture', { status, pre: pre.length, post: post.length }) : t('atlas.tip.lectureNone', { status })
-    return { title: nodeName(node), lines: [line], sections: [...(depSection(pre, 'pre') ?? []), ...(depSection(post, 'post') ?? [])] }
+    const lines = [line]
+    if (node.lecture?.untranslated) lines.push(t('group.badge.original', { root: langLabel(lang.value, getRootLang()) }))
+    return { ...title, lines, sections: [...(depSection(pre, 'pre') ?? []), ...(depSection(post, 'post') ?? [])] }
   }
   if (node.kind === 'group') {
     const line = counts0.reading
       ? t('atlas.tip.groupReading', { n: node.lec.length, read: counts0.read, reading: counts0.reading, action })
       : t('atlas.tip.group', { n: node.lec.length, read: counts0.read, action })
-    return { title: nodeName(node), lines: [line] }
+    return { ...title, lines: [line] }
   }
   if (node.kind === 'stage') return { title: nodeName(node), lines: [t('atlas.tip.stage', { read: counts0.read, n: node.lec.length, action })] }
-  if (node.kind === 'cat') return { title: nodeName(node), lines: [t('atlas.tip.category', { groups: node.kids.length, n: node.lec.length, read: counts0.read })] }
+  if (node.kind === 'cat') return { ...title, lines: [t('atlas.tip.category', { groups: node.kids.length, n: node.lec.length, read: counts0.read })] }
   return { title: props.siteName, lines: [t('atlas.tip.center')] }
 }
 

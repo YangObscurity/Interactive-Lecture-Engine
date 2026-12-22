@@ -9,11 +9,11 @@
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useData, useRoute, useRouter } from 'vitepress'
 import { useT } from '../../i18n/useT.ts'
-import { getRootLang, normalizeLang, pickLocalized, type LangCode } from '../../i18n/index.ts'
-import type { I18nPages } from '../../i18n/data.ts'
-import { localizedLecture } from '../core/langLinks.ts'
+import { getRootLang, langLabel, normalizeLang, pickLocalized, type LangCode } from '../../i18n/index.ts'
+import type { GroupI18n, I18nLectureMeta, I18nPages } from '../../i18n/data.ts'
+import { localePrefix, localizedLecture } from '../core/langLinks.ts'
 import { createCourseMenuHoverController, type CourseMenuOpenMode } from '../core/courseMenuHover.ts'
-import { parseLecture } from '../core/route.ts'
+import { normalisePath, parseLecture, splitLocale } from '../core/route.ts'
 import { trapFocus } from '../core/focusTrap.ts'
 import { useProgress } from '../progress/useProgress.ts'
 import { LecSlot } from '../slots/index.ts'
@@ -39,7 +39,7 @@ interface RawGroupItem {
   temp?: boolean
   lectureCount?: number
   lectures?: RawLectureItem[]
-  i18n?: Partial<Record<LangCode, Partial<Record<string, string | undefined>>>>
+  i18n?: GroupI18n
 }
 
 const props = defineProps<{
@@ -83,9 +83,9 @@ const localeKeys = computed(() =>
   Object.keys(site.value.locales ?? {}).filter((k) => k !== 'root'),
 )
 
-const activeLocale = computed(() => localeIndex.value || 'root')
-const isEn = computed(() => activeLocale.value === 'en')
-const activeLang = computed<LangCode>(() => normalizeLang(lang.value) ?? getRootLang())
+const localeKey = computed(() => localeIndex.value === 'root' ? '' : localeIndex.value)
+const rootLang = getRootLang()
+const activeLang = computed<LangCode>(() => normalizeLang(lang.value) ?? rootLang)
 
 const currentRoutePath = computed(() => router.route.path || route.path || '/')
 
@@ -97,26 +97,20 @@ const currentGroupId = computed<string | null>(() => {
   if (parsedLec.value?.group) {
     return parsedLec.value.group.toUpperCase()
   }
-  const clean = currentRoutePath.value.replace(new RegExp(`^/(?:${localeKeys.value.join('|')})/`), '/')
-  const m = /^\/([^/]+)\/?/.exec(clean)
-  if (m && m[1]) {
-    const rawDir = m[1].toLowerCase()
-    const found = (theme.value?.groups as Array<{ id: string; dir: string }> | undefined)?.find(
-      (g) => g.dir.toLowerCase() === rawDir || g.id.toLowerCase() === rawDir,
-    )
-    if (found) return found.id.toUpperCase()
-  }
-  return null
+  const { path } = splitLocale(normalisePath(currentRoutePath.value, site.value.base), localeKeys.value)
+  const rawDir = path.slice(1).toLowerCase()
+  const found = (theme.value?.groups as Array<{ id: string; dir: string }> | undefined)?.find(
+    (g) => g.dir.toLowerCase() === rawDir || g.id.toLowerCase() === rawDir,
+  )
+  return found?.id.toUpperCase() ?? null
 })
 
 const currentLectureId = computed<string | null>(() => {
   return parsedLec.value?.lectureId ?? null
 })
 
-const i18nPages = computed<I18nPages>(() => {
-  const loc = site.value.locales?.[activeLocale.value] as { themeConfig?: { i18nPages?: I18nPages } } | undefined
-  return loc?.themeConfig?.i18nPages ?? {}
-})
+const i18nPages = computed(() => (theme.value as { i18nPages?: I18nPages }).i18nPages ?? {})
+const i18nLectureMeta = computed(() => (theme.value as { i18nLectureMeta?: I18nLectureMeta }).i18nLectureMeta)
 
 const groupsView = computed<CourseMenuGroupView[]>(() => {
   const rawGroups = (theme.value?.groups as RawGroupItem[] | undefined) ?? []
@@ -124,8 +118,8 @@ const groupsView = computed<CourseMenuGroupView[]>(() => {
     const gid = String(g.id ?? '')
     const dir = String(g.dir ?? '')
     const catSlot = Number(g.catSlot ?? 1)
-    const category = String(g.category ?? '')
-    const groupHref = isEn.value ? `/en/${dir}/` : `/${dir}/`
+    const category = pickLocalized(g, activeLang.value, 'category')
+    const groupHref = `${localePrefix(localeKey.value)}/${dir}/`
     const groupTitle = pickLocalized(g, activeLang.value, 'title') || String(g.title ?? '')
     const isCurrentGroup = currentGroupId.value !== null && currentGroupId.value === gid.toUpperCase()
 
@@ -135,9 +129,9 @@ const groupsView = computed<CourseMenuGroupView[]>(() => {
       const no = String(n).padStart(2, '0')
       const lecRawLink = String(l.link ?? `/${dir}/L${no}`)
       const lecRawTitle = String(l.text ?? '')
-      const loc = localizedLecture(lecRawLink, lecRawTitle, isEn.value ? 'en' : '', i18nPages.value)
+      const loc = localizedLecture(lecRawLink, lecRawTitle, localeKey.value, i18nPages.value, i18nLectureMeta.value, rootLang)
 
-      const dirSegment = g.dir.split('/').pop() || g.dir
+      const dirSegment = dir.split('/').pop() || dir
       const lecId = `${dirSegment.toLowerCase()}-l${no}`
       const statusRaw = progress.ready.value ? progress.statusOf(lecId) : 'not_started'
       const status: 'read' | 'reading' | 'unread' =
@@ -153,15 +147,18 @@ const groupsView = computed<CourseMenuGroupView[]>(() => {
             : t('cmenu.statusUnread')
 
       const ariaLabel = t('cmenu.lectureAria', { n, title: loc.title, status: statusText })
+      const originalLabel = loc.translated ? undefined : t('group.badge.original', { root: langLabel(activeLang.value, rootLang) })
 
       return {
         id: lecId,
         no,
         title: loc.title,
+        titleLang: loc.titleLang,
+        originalLabel,
         href: loc.path,
         status,
         isCurrent: isCurrentLecture,
-        ariaLabel,
+        ariaLabel: originalLabel ? `${ariaLabel}${t('group.sep.comma')}${originalLabel}` : ariaLabel,
       }
     })
 

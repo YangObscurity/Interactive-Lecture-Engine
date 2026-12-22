@@ -9,14 +9,16 @@ export interface GroupLecture {
   /** `g05-l19`. */
   id: string
   n: number
-  /** Title without the "第N讲 · " prefix, in the page's language (the root-language title when the lecture is not translated). */
+  /** Display title without its lecture-number prefix. */
   title: string
+  titleLang?: string
   /** Page to open, base and locale prefix included except for `withBase`. */
   href: string
-  /** The page and title are the root-language ones although the reader is on another language's page. */
+  /** The link opens the original lecture from another-language page. */
   untranslated: boolean
   /** Notion category title ('' when the lecture has none). */
   category: string
+  categoryLang?: string
   status: LecStatus
   ready: boolean
   /** Accessible name of the link (group, number, title, status, "ready"), already in the reader's language. */
@@ -29,6 +31,7 @@ export interface LaneView {
   name: string
   /** The title is a Notion title (Chinese) and not a UI string of the page's language. */
   notion: boolean
+  categoryLang?: string
   lectures: GroupLecture[]
 }
 

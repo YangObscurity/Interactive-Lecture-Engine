@@ -32,8 +32,6 @@ const props = defineProps<{
   selected: ReadonlySet<string>
   pulse: ReadonlySet<string>
   edgeStyle: EdgeStyle
-  /** Language code of Notion text on an English page ('' on a page in the root language). */
-  notionLang: string
   rootName: string
   rootLang: string
   badgeTitle: string
@@ -194,7 +192,7 @@ const doneOf = (lane: LaneView): number => lane.lectures.filter((l) => l.status 
   >
     <section v-for="lane in lanes" :id="`gp-lane-${lane.index}`" :key="lane.index" class="gp-lane" :aria-label="lane.name">
       <h3 class="gp-lane-h">
-        <span :lang="lane.notion && notionLang ? notionLang : undefined">{{ lane.name }}</span>
+        <span :lang="lane.categoryLang">{{ lane.name }}</span>
         <span class="meta">{{ doneOf(lane) }} / {{ lane.lectures.length }}</span>
       </h3>
       <div class="gp-chips">
@@ -216,8 +214,8 @@ const doneOf = (lane: LaneView): number => lane.lectures.filter((l) => l.status 
         >
           <i class="gp-mk" :class="statusMark(l)" aria-hidden="true" />
           <span class="no">{{ String(l.n).padStart(2, '0') }}</span>
-          <span class="t" :lang="l.untranslated ? rootLang : undefined">{{ l.title }}</span>
-          <span v-if="l.untranslated" class="gp-lang" role="img" :lang="rootLang" :title="badgeTitle" :aria-label="badgeTitle">{{ rootName }}</span>
+          <span class="t" :lang="l.titleLang">{{ l.title }}</span>
+          <span v-if="l.untranslated" class="gp-lang" role="img" :title="badgeTitle" :aria-label="badgeTitle"><span :lang="rootLang">{{ rootName }}</span></span>
         </a>
       </div>
     </section>

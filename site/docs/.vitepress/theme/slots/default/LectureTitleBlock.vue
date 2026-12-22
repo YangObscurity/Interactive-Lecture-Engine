@@ -38,9 +38,9 @@ defineProps<LectureTitleBlockProps>()
         </tr>
         <tr v-if="prev || next">
           <th scope="row">{{ labels.prev }}</th>
-          <td><a v-if="prev" :href="prev.href">{{ prev.label }}</a><span v-else class="lec-tb-none">{{ labels.none }}</span></td>
+          <td><a v-if="prev" :href="prev.href" :title="prev.originalLabel" :aria-label="prev.originalLabel ? prev.label + '. ' + prev.originalLabel : undefined"><span :lang="prev.titleLang">{{ prev.label }}</span></a><span v-else class="lec-tb-none">{{ labels.none }}</span></td>
           <th scope="row">{{ labels.next }}</th>
-          <td><a v-if="next" :href="next.href">{{ next.label }}</a><span v-else class="lec-tb-none">{{ labels.none }}</span></td>
+          <td><a v-if="next" :href="next.href" :title="next.originalLabel" :aria-label="next.originalLabel ? next.label + '. ' + next.originalLabel : undefined"><span :lang="next.titleLang">{{ next.label }}</span></a><span v-else class="lec-tb-none">{{ labels.none }}</span></td>
         </tr>
       </tbody>
     </table>

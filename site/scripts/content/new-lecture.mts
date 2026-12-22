@@ -1,6 +1,6 @@
 /**
  * scripts/content/new-lecture.mts — `npm run new:lecture -- --group G01 --title "..." [options]`.
- * Writes lectures/<dir>/Lxx.md in the lecture contract (scaffold.mts newLecture); `--title-en` adds the translation.
+ * Writes lectures/<dir>/Lxx.md; `--title-en` or `--title-zh` adds the non-root translation.
  */
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util'
 import { newLecture, ScaffoldError } from './scaffold.mts'
 
 const USAGE = `usage: npm run new:lecture -- --group <ID or dir> --title <title>
-  [--n <number>] [--node <node id>] [--difficulty 1-5] [--minutes <n>] [--title-en <title>]`
+  [--n <number>] [--node <node id>] [--difficulty 1-5] [--minutes <n>] [--title-en <title> | --title-zh <title>]`
 
 function intOption(raw: string | undefined, name: string): number | undefined {
   if (raw === undefined) return undefined
@@ -27,6 +27,7 @@ async function main(): Promise<void> {
       difficulty: { type: 'string' },
       minutes: { type: 'string' },
       'title-en': { type: 'string' },
+      'title-zh': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
     strict: true,
@@ -44,6 +45,7 @@ async function main(): Promise<void> {
     difficulty: intOption(values.difficulty, 'difficulty'),
     minutes: intOption(values.minutes, 'minutes'),
     titleEn: values['title-en'],
+    titleZh: values['title-zh'],
   })
   process.stdout.write(
     [`[new:lecture] ${res.group.id} lecture ${res.n}`, ...res.files.map((f) => `  + ${f}`), 'Next: write the body, then npm run check:content', ''].join('\n'),

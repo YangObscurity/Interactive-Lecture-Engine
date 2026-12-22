@@ -11,7 +11,8 @@
  *   7. English search index: English words hit under /en/, Chinese words do not;
  *   8. no hydration warnings and no console errors on the three English pages.
  *
- * Runs on the e2e demo build (`npm run build:e2e`, templates/demo-content): MEA has no translation, LOG has lectures/en/log/.
+ * Runs on the fixed e2e copy: prepareDemoCopy keeps LOG's five translations and removes the others to exercise fallback.
+ * The shipped templates/demo-content itself has all 46 lectures in both languages.
  */
 import type { Page } from '@playwright/test'
 import { test, expect, gotoAndSettle } from './fixtures'

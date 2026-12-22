@@ -49,7 +49,7 @@ export interface ResolveFigureXrefsOptions {
   relPath: string
   /** the page's group directory (`mea`), null for pages outside a group */
   pageGroup: string | null
-  /** `en` for English pages, '' for the root locale */
+  /** `en` for English pages (including an English root), '' or `zh` for Chinese pages. */
   localeKey: string
   kindOf: FigureKindLookup
 }

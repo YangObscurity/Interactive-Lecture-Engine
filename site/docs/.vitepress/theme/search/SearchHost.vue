@@ -7,6 +7,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useData, useRouter } from 'vitepress'
+import { getRootLang } from '../../i18n/index.ts'
 import { useT } from '../../i18n/useT.ts'
 import { splitLocale } from '../core/route.ts'
 import { trapFocus } from '../core/focusTrap.ts'
@@ -87,8 +88,8 @@ const engine = new LectureSearchEngine({
     lectureNo: (n) => t('search.lectureNo', { n }),
     groupCount: (n) => t('search.groupCount', { count: n }),
     groupSite: t('search.groupSite'),
-    groupConcepts: t('search.groupConcepts'),
-    conceptBadge: t('search.conceptBadge'),
+    conceptBadge: () => t('search.conceptBadge'),
+    untranslated: () => t('group.badge.original', { root: t(getRootLang() === 'en' ? 'lang.label.en' : 'lang.label.zhCN') }),
     loadingBar: (loaded, total) => t('search.loadingBar', { loaded, total }),
     loadingIdle: (loaded, total) => t('search.loadingIdle', { loaded, total }),
     loadingTitles: () => t('search.loadingTitles'),

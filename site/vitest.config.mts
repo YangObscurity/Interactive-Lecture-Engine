@@ -34,6 +34,6 @@ export default defineConfig({
     include: ['tests/unit/**/*.test.ts'],
     globals: false,
     cache: false,
-    setupFiles: ['tests/setup/storage.ts'],
+    setupFiles: ['tests/setup/content.ts', 'tests/setup/storage.ts'],
   },
 })

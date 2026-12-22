@@ -166,6 +166,8 @@ watch(
                 :href="l.href"
                 :aria-current="l.isCurrent ? 'page' : undefined"
                 :aria-label="l.ariaLabel"
+                :title="l.originalLabel"
+                :data-untranslated="l.originalLabel ? '' : undefined"
                 :class="{ 'is-active': activeColumn === 'lectures' && activeLectureIndex === idx }"
                 @click="onOpenLecture(l, $event)"
               >
@@ -176,7 +178,7 @@ watch(
                   aria-hidden="true"
                 />
                 <span class="no">{{ l.no }}</span>
-                <span class="t">{{ l.title }}</span>
+                <span class="t" :lang="l.titleLang">{{ l.title }}</span>
               </a>
             </li>
           </ol>
@@ -239,6 +241,8 @@ watch(
                     :href="l.href"
                     :aria-current="l.isCurrent ? 'page' : undefined"
                     :aria-label="l.ariaLabel"
+                    :title="l.originalLabel"
+                    :data-untranslated="l.originalLabel ? '' : undefined"
                     @click="onOpenLecture(l, $event)"
                   >
                     <i
@@ -248,7 +252,7 @@ watch(
                       aria-hidden="true"
                     />
                     <span class="no">{{ l.no }}</span>
-                    <span class="t">{{ l.title }}</span>
+                    <span class="t" :lang="l.titleLang">{{ l.title }}</span>
                   </a>
                 </li>
               </ol>

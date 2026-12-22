@@ -219,6 +219,7 @@ watch(
               <template v-else>{{ part.text }}</template>
             </template>
           </span>
+          <span v-if="hit.untranslatedLabel" class="crumb">{{ hit.untranslatedLabel }}</span>
           <span v-if="hit.snippetParts.length > 0" class="snip">
             <template v-for="(part, pi) in hit.snippetParts" :key="pi">
               <mark v-if="part.hit">{{ part.text }}</mark>

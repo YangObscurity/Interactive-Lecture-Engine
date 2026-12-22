@@ -13,6 +13,7 @@ import zlib from 'node:zlib'
 import { lookupTier, ownerOfPath, tierBasePath, type AccessPlan } from '../access/tiers.ts'
 import { conceptPageUrl, resolveConceptTier } from '../concepts/access.ts'
 import { isValidConceptSlug, parseConceptMarkdown } from '../concepts/frontmatter.ts'
+import type { I18nLectureMeta } from '../i18n/data.ts'
 import {
   SHARDS_TOTAL_MAX_BYTES,
   TITLE_INDEX_MAX_BYTES,
@@ -26,7 +27,7 @@ import {
   type TitleIndexFile,
   type TitleIndexGroup,
 } from './format.ts'
-import { extractSearchablePage } from './markdown.ts'
+import { extractSearchablePage, parseFrontmatter } from './markdown.ts'
 import { createFigureKindLookup, defaultFiguresDir, resolveFigureXrefsForSearch, type FigureKindLookup } from './figureLabels.ts'
 
 export interface SearchGroupMeta {
@@ -40,12 +41,17 @@ export interface BuildSearchOptions {
   docsRoot: string
   allGroups: readonly SearchGroupMeta[]
   localeKeys: readonly string[]
+  /** Language of unprefixed pages, used by figure-reference labels in root search snippets. */
+  rootLang?: 'zh-CN' | 'en'
   conceptsDir?: string
   base?: string
   cleanUrls?: boolean
   excludes?: readonly string[]
   accessPlan?: AccessPlan
   localizedGroupTitles?: Readonly<Record<string, Readonly<Record<string, string>>>>
+  /** Titles by non-root locale and root lecture path. These entries never create a localized page. */
+  localizedLectureMeta?: Readonly<Record<string, I18nLectureMeta>>
+  lectureFallbackTitle?: (locale: string, lectureNo: number) => string
   maxTitleBytes?: number
   maxShardBytes?: number
   /**
@@ -140,6 +146,7 @@ interface BuiltBucketPage {
   headings: CompactHeading[]
   aliases?: string[]
   conceptGroups?: string[]
+  untranslated?: true
   sections: Array<{ anchor: string; path: string[]; text: string }>
 }
 
@@ -188,6 +195,9 @@ function emitBucket(
   }
 
   const compactPages: CompactTitlePage[] = pagesSorted.map((p) => {
+    if (p.untranslated) {
+      return [groupIdxById.get(p.groupId) ?? 0, p.lectureNo, p.code, p.url, p.title, [], [], p.conceptGroups ?? [], true]
+    }
     const hasAliases = (p.aliases?.length ?? 0) > 0
     const hasConceptGroups = (p.conceptGroups?.length ?? 0) > 0
     if (hasAliases || hasConceptGroups) {
@@ -225,6 +235,7 @@ function emitBucket(
   // Build per-group compressed shards
   const pagesByShard = new Map<string, BuiltBucketPage[]>()
   for (const p of pagesSorted) {
+    if (p.untranslated) continue
     const list = pagesByShard.get(p.shardId)
     if (list) list.push(p)
     else pagesByShard.set(p.shardId, [p])
@@ -303,6 +314,7 @@ export function buildSearchArtifacts(opts: BuildSearchOptions): SearchBuildResul
   const locales = ['root', ...opts.localeKeys]
 
   const allFiles = walkMarkdown(opts.docsRoot).sort()
+  const filePaths = new Set(allFiles)
   // Also include published root concepts when `conceptsDir` lives outside `docsRoot` (e.g. content mode without pre-sync).
   const indexedConceptSlugs = new Set<string>()
   // tierKey (`public` or tierId) -> locale -> BuiltBucketPage[]
@@ -324,7 +336,55 @@ export function buildSearchArtifacts(opts: BuildSearchOptions): SearchBuildResul
   const inlineTier = opts.accessPlan?.inlineTier ?? 'public'
   const figureKindOf = opts.figureKindOf ?? createFigureKindLookup(opts.figuresDir ?? defaultFiguresDir())
   const withFigureLabels = (md: string, relPath: string, locale: string, pageGroup: string | null): string =>
-    resolveFigureXrefsForSearch(md, { relPath, pageGroup, localeKey: locale === 'root' ? '' : locale, kindOf: figureKindOf })
+    resolveFigureXrefsForSearch(md, { relPath, pageGroup, localeKey: locale === 'root' ? (opts.rootLang === 'en' ? 'en' : '') : locale, kindOf: figureKindOf })
+  const hasLocalizedSource = (locale: string, rootFile: string): boolean => {
+    const file = `${locale}/${rootFile}`
+    return filePaths.has(file) && !isExcluded(file, excludes)
+  }
+  const conceptGroup = { id: 'CONCEPTS', dir: 'concepts', title: '概念', catSlot: 0 }
+  const conceptGroupFor = (locale: string): TitleIndexGroup => ({
+    ...conceptGroup,
+    title: safeGroupTitleForLocale(conceptGroup, locale, opts.localizedGroupTitles),
+  })
+
+  const indexConcept = (md: string, slug: string, locale: string): void => {
+    const parsed = parseConceptMarkdown(md, slug)
+    if (parsed.meta.status === 'draft') return
+    const tier = opts.accessPlan ? resolveConceptTier(parsed.meta.groups, opts.accessPlan, builtGroupIds) : { tier: inlineTier, drop: false }
+    if (tier.drop) return
+    if (locale === 'root') indexedConceptSlugs.add(slug)
+    if (parseFrontmatter(md.replace(/^\uFEFF/, '')).searchDisabled) return
+    const conceptPath = conceptPageUrl(slug, tier.tier, inlineTier, false)
+    const relOutPath = `${locale === 'root' ? '' : `${locale}/`}${conceptPath.replace(/^\/+/, '')}.md`
+    const extracted = extractSearchablePage(parsed.body, parsed.meta.term || slug)
+    if (extracted.skipped) return
+    const page: BuiltBucketPage = {
+      groupId: conceptGroup.id,
+      shardId: conceptGroup.dir,
+      groupMeta: conceptGroupFor(locale),
+      lectureNo: null,
+      code: 'CONCEPT',
+      url: formatSearchUrl(base, relOutPath, cleanUrls),
+      title: parsed.meta.term || extracted.title,
+      headings: extracted.headings.map((h) => h.slug === slugifyHeading(h.text) ? [h.level, h.text] : [h.level, h.text, h.slug]),
+      aliases: parsed.meta.aliases,
+      conceptGroups: parsed.meta.groups,
+      sections: extracted.sections,
+    }
+    ensureList(tier.tier, locale).push(page)
+
+    const englishTitle = parsed.meta.english.trim()
+    if (locale !== 'root' || !englishTitle || !opts.localeKeys.includes('en') || hasLocalizedSource('en', `concepts/${slug}.md`)) return
+    ensureList(tier.tier, 'en').push({
+      ...page,
+      groupMeta: conceptGroupFor('en'),
+      title: englishTitle,
+      aliases: undefined,
+      headings: [],
+      sections: [],
+      untranslated: true,
+    })
+  }
 
   for (const relPath of allFiles) {
     if (isExcluded(relPath, excludes)) continue
@@ -357,42 +417,7 @@ export function buildSearchArtifacts(opts: BuildSearchOptions): SearchBuildResul
       }
       const slug = path.basename(pathNoLocale, '.md')
       if (!isValidConceptSlug(slug)) continue
-      const md = fs.readFileSync(path.join(opts.docsRoot, relPath), 'utf8')
-      const parsed = parseConceptMarkdown(md, slug)
-      if (parsed.meta.status === 'draft') continue
-      if (opts.accessPlan) {
-        const res = resolveConceptTier(parsed.meta.groups, opts.accessPlan, builtGroupIds)
-        if (res.drop) continue
-        bucketKey = res.tier
-      } else {
-        bucketKey = inlineTier
-      }
-      if (locale === 'root') indexedConceptSlugs.add(slug)
-      const conceptPath = conceptPageUrl(slug, bucketKey, inlineTier, false)
-      const relOutPath = `${locale === 'root' ? '' : `${locale}/`}${conceptPath.replace(/^\/+/, '')}.md`
-      const conceptLabel = safeGroupTitleForLocale(
-        { id: 'CONCEPTS', dir: 'concepts', title: '概念' },
-        locale,
-        opts.localizedGroupTitles,
-      )
-      const extracted = extractSearchablePage(parsed.body, parsed.meta.term || slug)
-      if (extracted.skipped) continue
-      const headings: CompactHeading[] = extracted.headings.map((h) =>
-        h.slug === slugifyHeading(h.text) ? [h.level, h.text] : [h.level, h.text, h.slug],
-      )
-      ensureList(bucketKey, locale).push({
-        groupId: 'CONCEPTS',
-        shardId: 'concepts',
-        groupMeta: { id: 'CONCEPTS', dir: 'concepts', title: conceptLabel, catSlot: 0 },
-        lectureNo: null,
-        code: 'CONCEPT',
-        url: formatSearchUrl(base, relOutPath, cleanUrls),
-        title: parsed.meta.term || extracted.title,
-        headings,
-        aliases: parsed.meta.aliases,
-        conceptGroups: parsed.meta.groups,
-        sections: extracted.sections,
-      })
+      indexConcept(fs.readFileSync(path.join(opts.docsRoot, relPath), 'utf8'), slug, locale)
       continue
     } else {
       groupId = 'SITE'
@@ -405,6 +430,10 @@ export function buildSearchArtifacts(opts: BuildSearchOptions): SearchBuildResul
     const fallbackTitle = code || pathNoLocale.replace(/\.md$/, '')
     const extracted = extractSearchablePage(md, fallbackTitle)
     if (extracted.skipped) continue
+    const rootPath = `/${pathNoLocale.slice(0, -3)}`
+    const localizedTitle = owner && locale !== 'root' && lectureNo !== null
+      ? parseFrontmatter(md.replace(/^\uFEFF/, '')).title || opts.localizedLectureMeta?.[locale]?.[rootPath]?.title?.trim() || opts.lectureFallbackTitle?.(locale, lectureNo)
+      : undefined
 
     const headings: CompactHeading[] = extracted.headings.map((h) =>
       h.slug === slugifyHeading(h.text) ? [h.level, h.text] : [h.level, h.text, h.slug],
@@ -417,51 +446,38 @@ export function buildSearchArtifacts(opts: BuildSearchOptions): SearchBuildResul
       lectureNo,
       code,
       url: formatSearchUrl(base, relPath, cleanUrls),
-      title: extracted.title,
+      title: localizedTitle || extracted.title,
       headings,
       sections: extracted.sections,
     })
+
+    if (locale === 'root' && owner && lectureNo !== null) {
+      for (const key of opts.localeKeys) {
+        const title = opts.localizedLectureMeta?.[key]?.[rootPath]?.title?.trim()
+        if (!title || hasLocalizedSource(key, relPath)) continue
+        const localizedGroupTitle = safeGroupTitleForLocale(groupById.get(groupId) ?? groupMeta, key, opts.localizedGroupTitles)
+        ensureList(bucketKey, key).push({
+          groupId,
+          shardId,
+          groupMeta: { ...groupMeta, title: localizedGroupTitle },
+          lectureNo,
+          code,
+          url: formatSearchUrl(base, relPath, cleanUrls),
+          title,
+          headings: [],
+          sections: [],
+          untranslated: true,
+        })
+      }
+    }
   }
 
   if (opts.conceptsDir && fs.existsSync(opts.conceptsDir)) {
     for (const entry of fs.readdirSync(opts.conceptsDir, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.md')) continue
+      if (!entry.isFile() || !entry.name.endsWith('.md') || isExcluded(`concepts/${entry.name}`, excludes)) continue
       const slug = path.basename(entry.name, '.md')
       if (!isValidConceptSlug(slug) || indexedConceptSlugs.has(slug)) continue
-      const md = fs.readFileSync(path.join(opts.conceptsDir, entry.name), 'utf8')
-      const parsed = parseConceptMarkdown(md, slug)
-      if (parsed.meta.status === 'draft') continue
-      let bucketKey = inlineTier
-      if (opts.accessPlan) {
-        const res = resolveConceptTier(parsed.meta.groups, opts.accessPlan, builtGroupIds)
-        if (res.drop) continue
-        bucketKey = res.tier
-      }
-      const conceptPath = conceptPageUrl(slug, bucketKey, inlineTier, false)
-      const relOutPath = `${conceptPath.replace(/^\/+/, '')}.md`
-      const conceptLabel = safeGroupTitleForLocale(
-        { id: 'CONCEPTS', dir: 'concepts', title: '概念' },
-        'root',
-        opts.localizedGroupTitles,
-      )
-      const extracted = extractSearchablePage(parsed.body, parsed.meta.term || slug)
-      if (extracted.skipped) continue
-      const headings: CompactHeading[] = extracted.headings.map((h) =>
-        h.slug === slugifyHeading(h.text) ? [h.level, h.text] : [h.level, h.text, h.slug],
-      )
-      ensureList(bucketKey, 'root').push({
-        groupId: 'CONCEPTS',
-        shardId: 'concepts',
-        groupMeta: { id: 'CONCEPTS', dir: 'concepts', title: conceptLabel, catSlot: 0 },
-        lectureNo: null,
-        code: 'CONCEPT',
-        url: formatSearchUrl(base, relOutPath, cleanUrls),
-        title: parsed.meta.term || extracted.title,
-        headings,
-        aliases: parsed.meta.aliases,
-        conceptGroups: parsed.meta.groups,
-        sections: extracted.sections,
-      })
+      indexConcept(fs.readFileSync(path.join(opts.conceptsDir, entry.name), 'utf8'), slug, 'root')
     }
   }
 

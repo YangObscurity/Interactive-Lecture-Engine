@@ -14,7 +14,7 @@ export function invalidateSearchViteCache(): void {
   for (const fn of searchInvalidators) fn()
 }
 
-export function createSearchVitePlugin(getOptions: () => BuildSearchOptions): Plugin {
+export function createSearchVitePlugin(getOptions: () => BuildSearchOptions, lectureMetadataFile?: string): Plugin {
   let resolved: ResolvedConfig | null = null
   let cached: SearchBuildResult | null = null
 
@@ -23,9 +23,6 @@ export function createSearchVitePlugin(getOptions: () => BuildSearchOptions): Pl
     return cached
   }
 
-  const invalidate = (file?: string): void => {
-    if (!file || file.endsWith('.md')) cached = null
-  }
   searchInvalidators.add(() => {
     cached = null
   })
@@ -39,15 +36,15 @@ export function createSearchVitePlugin(getOptions: () => BuildSearchOptions): Pl
     configureServer(server) {
       const opts = getOptions()
       const docsRoot = path.resolve(opts.docsRoot)
-      server.watcher.on('add', (f) => {
-        if (path.resolve(f).startsWith(docsRoot)) invalidate(f)
-      })
-      server.watcher.on('change', (f) => {
-        if (path.resolve(f).startsWith(docsRoot)) invalidate(f)
-      })
-      server.watcher.on('unlink', (f) => {
-        if (path.resolve(f).startsWith(docsRoot)) invalidate(f)
-      })
+      const metadataFile = lectureMetadataFile ? path.resolve(lectureMetadataFile) : undefined
+      if (metadataFile) server.watcher.add(metadataFile)
+      const onSearchSource = (f: string) => {
+        const absPath = path.resolve(f)
+        if (absPath === metadataFile || (f.endsWith('.md') && absPath.startsWith(docsRoot))) cached = null
+      }
+      server.watcher.on('add', onSearchSource)
+      server.watcher.on('change', onSearchSource)
+      server.watcher.on('unlink', onSearchSource)
 
       const handler: Connect.NextHandleFunction = (req, res, next) => {
         const base = (resolved?.base ?? '/').replace(/\/$/, '')

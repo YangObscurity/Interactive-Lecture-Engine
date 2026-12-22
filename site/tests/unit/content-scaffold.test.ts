@@ -45,7 +45,7 @@ describe('paths for authoring', () => {
     const repo = repoWithTemplate()
     const inPlace = resolveContent({ repoRoot: repo, env: {} })
     expect(inPlace.mode).toBe('in-place')
-    expect(inPlace.initTarget).toBe(path.join(repo, 'content'))
+    expect(inPlace.initTarget).toBe(path.join(repo, 'user-content'))
     expect(inPlace.templateDir).toBe(path.join(repo, 'templates', 'content'))
     const custom = path.join(repo, 'my-content')
     const viaEnv = resolveContent({ repoRoot: repo, env: { LECTURE_CONTENT_DIR: custom } })
@@ -94,9 +94,9 @@ describe('npm run init', () => {
     const repo = repoWithTemplate()
     const paths = resolveContent({ repoRoot: repo, env: {} })
     const res = initContent({ paths })
-    expect(res.root).toBe(path.join(repo, 'content'))
+    expect(res.root).toBe(path.join(repo, 'user-content'))
     expect(res.files).toEqual(expect.arrayContaining(['site.config.ts', 'site-texts.json', 'groups.ts', 'prompts/companion.json', 'AUTHORING.local.md', '.gitignore']))
-    for (const d of ['lectures', 'charts', 'figures', 'concepts', 'graph']) expect(fs.statSync(path.join(repo, 'content', d)).isDirectory()).toBe(true)
+    for (const d of ['lectures', 'charts', 'figures', 'concepts', 'graph']) expect(fs.statSync(path.join(res.root, d)).isDirectory()).toBe(true)
     // the folder is now a content root
     expect(resolveContent({ repoRoot: repo, env: {} }).mode).toBe('content')
     expect(() => initContent({ paths })).toThrow(ScaffoldError)
@@ -114,7 +114,7 @@ describe('npm run init', () => {
     expect(fs.readdirSync(busy)).toEqual(['notes.txt'])
   })
 
-  it('S6: with only the engine demo content, init creates <repo>/content and new:group refuses to write into the demo', async () => {
+  it('with only the engine demo, init creates user-content and new:group refuses to write into the demo', async () => {
     const repo = repoWithTemplate()
     const demoDir = path.join(repo, 'templates', 'demo-content')
     fs.mkdirSync(demoDir, { recursive: true })
@@ -123,7 +123,7 @@ describe('npm run init', () => {
     expect(paths.demo).toBe(true)
     await expect(newGroup({ id: 'AB', dir: 'ab', title: 'A' }, { paths })).rejects.toThrow(/demo content/)
     expect(fs.readFileSync(path.join(demoDir, 'groups.ts'), 'utf8')).toBe('export const GROUPS = []\n')
-    expect(initContent({ paths }).root).toBe(path.join(repo, 'content'))
+    expect(initContent({ paths }).root).toBe(path.join(repo, 'user-content'))
     expect(resolveContent({ repoRoot: repo, env: {} }).demo).toBeUndefined()
   })
 })
@@ -219,6 +219,42 @@ describe('npm run new:group / new:lecture', () => {
     // groups.ts is untouched by new:lecture (counts are derived)
     const mod = await loadTsModule<{ GROUPS: unknown[] }>(paths.groups)
     expect(mod.GROUPS).toHaveLength(1)
+  })
+
+  it('scaffolds a Chinese translation of an English root and refuses a duplicate root-language flag', async () => {
+    const { paths } = await freshContent()
+    fs.writeFileSync(paths.siteConfig, 'export default { i18n: { root: "en", locales: ["en", "zh-CN"] } }\n')
+    await newGroup({ id: 'EX', dir: 'ex', title: 'Example course' }, { paths })
+    const lecture = await newLecture({ group: 'EX', title: 'Units', titleZh: '单位' }, { paths })
+    expect(lecture.files).toEqual(['lectures/ex/L01.md', 'lectures/zh/ex/L01.md'])
+    expect(fs.readFileSync(path.join(paths.lecturesDir, 'ex/L01.md'), 'utf8')).toContain('Lecture 1 · Units')
+    expect(fs.readFileSync(path.join(paths.lecturesDir, 'zh/ex/L01.md'), 'utf8')).toContain('第1讲 · 单位')
+    await expect(newLecture({ group: 'EX', title: 'Next', titleEn: 'Duplicate' }, { paths })).rejects.toThrow(/root language is en/)
+    expect(fs.existsSync(path.join(paths.lecturesDir, 'ex/L02.md'))).toBe(false)
+  })
+
+  it('preflights the translation destination before writing its original', async () => {
+    const { paths } = await freshContent()
+    await newGroup({ id: 'EX', dir: 'ex', title: 'Example' }, { paths })
+    const translated = path.join(paths.lecturesDir, 'en/ex/L01.md')
+    fs.mkdirSync(path.dirname(translated), { recursive: true })
+    fs.writeFileSync(translated, 'Existing translation')
+    await expect(newLecture({ group: 'EX', title: '原文', titleEn: 'English' }, { paths })).rejects.toThrow(/overwrite/)
+    expect(fs.existsSync(path.join(paths.lecturesDir, 'ex/L01.md'))).toBe(false)
+    expect(fs.readFileSync(translated, 'utf8')).toBe('Existing translation')
+    fs.rmSync(translated)
+    await expect(newLecture({ group: 'EX', title: '原文', titleEn: ' ' }, { paths })).rejects.toThrow(/must not be empty/)
+    expect(fs.existsSync(path.join(paths.lecturesDir, 'ex/L01.md'))).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32')('refuses a translation ancestor symlink before either lecture is written', async () => {
+    const { paths } = await freshContent()
+    await newGroup({ id: 'EX', dir: 'ex', title: 'Example' }, { paths })
+    const outside = tmp('scaffold-outside-')
+    fs.symlinkSync(outside, path.join(paths.lecturesDir, 'en'), 'dir')
+    await expect(newLecture({ group: 'EX', title: '原文', titleEn: 'English' }, { paths })).rejects.toThrow(/symlink/)
+    expect(fs.existsSync(path.join(paths.lecturesDir, 'ex/L01.md'))).toBe(false)
+    expect(fs.readdirSync(outside)).toEqual([])
   })
 })
 

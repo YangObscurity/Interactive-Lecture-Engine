@@ -2,6 +2,8 @@
 
 `npm run check:content` 按本文逐条检查（规则代码在 `site/scripts/content/contract.mts`）。FAIL 挡交付，WARN 要看一眼，INFO 只是提示。表里的「代码」就是检查输出里方括号中的那一项。
 
+本文示例中的 `content/` 表示当前选定的内容目录。新建默认位置为 `user-content/`，可用 `CONTENT_DIR` 指向引擎仓库之外；旧 `content/` 和 `LECTURE_CONTENT_DIR` 继续兼容。UI 文案覆盖放该目录的 `i18n/en.json` 或 `i18n/zh-CN.json`，完整语言与目录规则见 [I18N 指南](../../docs-dev/I18N.md)。
+
 ## 1. 文件在哪
 
 | 内容 | 位置 | 说明 |
@@ -138,7 +140,7 @@ outline: deep
 
 ## 10. 中英文
 
-- 根语言默认是中文（`site.config.ts` 的 `i18n.root`）。译本放 `lectures/en/<组目录>/Lxx.md`，与原文同名，`title` 必填。
+- 根语言默认是中文（`site.config.ts` 的 `i18n.root`）。译本放 `lectures/en/<组目录>/Lxx.md`；英文为根语言时中文译本放 `lectures/zh/<组目录>/Lxx.md`。译本与原文同名，`title` 必填。
 - 图表占位与原文保持一致，译本不另配图表文件（不一致给 WARN，`translation.charts_differ`）；没有原文的译本是 FAIL（`translation.no_original`）。
 - 组与站点的英文文案写在 `groups.ts` 的 `i18n.en` 和 `site-texts.json` 的 `en` 块。
 

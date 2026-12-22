@@ -21,6 +21,7 @@ export interface ReadyNodeItem {
   id: string
   n: number
   title: string
+  titleLang?: string
   link: string
   untranslated?: true
   groupId: string
@@ -137,6 +138,7 @@ export function buildReadyNodes(
         id: l.id,
         n: l.n,
         title: l.title,
+        ...(l.titleLang !== undefined ? { titleLang: l.titleLang } : {}),
         link: l.link,
         ...(l.untranslated === true ? { untranslated: true as const } : {}),
         groupId: g.id,

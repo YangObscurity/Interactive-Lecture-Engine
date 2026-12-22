@@ -734,7 +734,7 @@ html.dark .lec-xref-peek__thumb {
   font-family: var(--lec-font-heading);
   font-size: 12.5px;
   font-weight: 500;
-  /* S6Y F1: spec board 07.1 .backbtn (3px 10px, line normal -> 24px); VitePress buttons inherit 24px */
+  /* Override VitePress's inherited 24px line height (spec board 07.1). */
   line-height: normal;
   cursor: pointer;
   transition:
@@ -742,6 +742,10 @@ html.dark .lec-xref-peek__thumb {
     color var(--lec-dur-fast) var(--lec-ease-out),
     border-color var(--lec-dur-fast) var(--lec-ease-out),
     transform var(--lec-dur-instant) var(--lec-ease-out);
+}
+:where([data-lec-theme='reader']) .lec-xref-backbtn {
+  /* Keep the Reader control at 24px when system fallback fonts have a taller normal line box. */
+  block-size: 24px;
 }
 .lec-xref-backbtn:hover {
   background: var(--lec-accent);

@@ -9,6 +9,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRouter, withBase } from 'vitepress'
 import { useT } from '../../../i18n/useT'
+import { getRootLang, langLabel } from '../../../i18n/index.ts'
 import type { CanvasBundle, CanvasDatasheetMode } from '../../../curriculum/canvasTypes'
 import { emptyCanvasBundle } from '../../../curriculum/canvasTypes'
 import type { CurriculumData } from '../../../curriculum/data'
@@ -511,9 +512,13 @@ function showNodeTip(id: string): void {
   const st = t(`atlas.status.${statuses.value.get(id) ?? 'unread'}` as 'atlas.status.read')
   const preN = (graphIndex.value.pre.get(id) ?? []).length
   const postN = (graphIndex.value.post.get(id) ?? []).length
+  const lines = [t('canvas.tip.lecture', { status: st, pre: preN, post: postN })]
+  if (l.untranslated) lines.push(t('group.badge.original', { root: langLabel(lang.value, getRootLang()) }))
   tip.show({
-    title: `${l.groupId} ${t('card.lectureLine', { n: pad2(l.n), title: l.title })}`,
-    lines: [t('canvas.tip.lecture', { status: st, pre: preN, post: postN })],
+    titlePrefix: `${l.groupId} ${t('card.lectureLine', { n: pad2(l.n), title: '' })}`,
+    title: l.title,
+    titleLang: l.titleLang ?? (l.untranslated ? getRootLang() : undefined),
+    lines,
   })
 }
 

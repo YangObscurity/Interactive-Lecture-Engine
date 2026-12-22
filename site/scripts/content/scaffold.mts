@@ -3,19 +3,21 @@
  * `npm run new:lecture` (docs/authoring/README.md).
  *
  * Every path comes from `content/paths.mts`; nothing here builds a content path by hand.
- *   initContent   copies `templates/content/` to the init target (LECTURE_CONTENT_DIR or <repo>/content) and creates
+ *   initContent   copies `templates/content/` to the init target (CONTENT_DIR or <repo>/user-content) and creates
  *                 the empty content folders. Refuses when the target exists and is not empty.
  *   newGroup      appends one entry to `groups.ts` (text insertion before the closing bracket of `GROUPS`, then the
  *                 file is loaded again to prove the entry is there) and writes `lectures/<dir>/index.md`.
- *   newLecture    writes `lectures/<dir>/Lxx.md` (and optionally `lectures/en/<dir>/Lxx.md`) in the lecture contract
+ *   newLecture    writes `lectures/<dir>/Lxx.md` (and optionally a non-root en/zh translation) in the lecture contract
  *                 (docs/authoring/lecture-contract.md). Lecture and chart counts are derived by the engine, so
  *                 `groups.ts` is not touched.
- * All three refuse symlinks on the way and never overwrite a file.
+ * All three protect the actual bundled-demo destination and never overwrite a file. Group/lecture scaffolds
+ * refuse symlinks at/below their content root; init refuses a symlink target. Non-demo ancestor aliases are allowed.
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { resolveContent, translationDirOf, type ContentPaths } from '../../docs/.vitepress/content/paths.mts'
+import { demoContentDirOf, isBundledDemoPath, resolveContent, translationDirOf, type ContentPaths } from '../../docs/.vitepress/content/paths.mts'
 import { loadTsModule } from '../../docs/.vitepress/content/ts-loader.mts'
+import { localeKeyOf } from '../../docs/.vitepress/i18n/langs.ts'
 import { ENGINE_COLLISION_NAMES, TRANSLATION_LOCALE_KEYS } from './sync.mts'
 
 export class ScaffoldError extends Error {
@@ -34,9 +36,33 @@ export const HEX_COLOUR_RE = /^#[0-9a-fA-F]{6}$/
 const DEFAULT_ACCENT = '#3B82F6'
 
 function assertNotSymlink(abs: string, label: string): void {
-  if (fs.existsSync(abs) && fs.lstatSync(abs).isSymbolicLink()) {
+  if (fs.lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink()) {
     throw new ScaffoldError(`Refusing symlink ${label}: ${abs}`)
   }
+}
+
+function assertOutsideBundledDemo(paths: ContentPaths, target: string): void {
+  if (isBundledDemoPath(target, demoContentDirOf(paths.repoRoot))) {
+    throw new ScaffoldError(`Bundled demo content is read-only: ${target}. Choose your own content directory.`)
+  }
+}
+
+/** Check every destination parent before either half of a bilingual scaffold is written. */
+function assertNewContentFile(paths: ContentPaths, file: string): void {
+  const relative = path.relative(paths.root, file)
+  if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new ScaffoldError('A new content file must stay inside the active content directory')
+  }
+  // A legal owner root may contain the engine checkout. Check the canonical destination before any mutation.
+  assertOutsideBundledDemo(paths, file)
+  let parent = paths.root
+  for (const part of ['', ...path.dirname(relative).split(path.sep)]) {
+    parent = path.join(parent, part)
+    const stat = fs.lstatSync(parent, { throwIfNoEntry: false })
+    if (stat?.isSymbolicLink()) throw new ScaffoldError(`Refusing symlink content folder: ${parent}`)
+    if (stat && !stat.isDirectory()) throw new ScaffoldError(`Content folder is not a directory: ${parent}`)
+  }
+  if (fs.lstatSync(file, { throwIfNoEntry: false })) throw new ScaffoldError(`Refusing to overwrite ${file}`)
 }
 
 function writeNewFile(abs: string, text: string): void {
@@ -72,7 +98,9 @@ function copyTemplateTree(srcDir: string, destDir: string, files: string[], rel 
 /** Create a content root from `templates/content/` at `paths.initTarget`. */
 export function initContent(options: { paths?: ContentPaths } = {}): InitResult {
   const paths = options.paths ?? resolveContent()
+  if (paths.writeDisabled) throw new ScaffoldError('Content authoring is disabled by an empty CONTENT_DIR setting; configure a directory before writing')
   const target = paths.initTarget
+  assertOutsideBundledDemo(paths, target)
   if (!fs.existsSync(paths.templateDir)) throw new ScaffoldError(`The content template is missing: ${paths.templateDir}`)
   assertNotSymlink(target, 'init target')
   if (fs.existsSync(target)) {
@@ -104,16 +132,18 @@ export interface GroupLike {
 }
 
 function requireContentMode(paths: ContentPaths): void {
+  if (paths.writeDisabled) throw new ScaffoldError('Content authoring is disabled by an empty CONTENT_DIR setting; configure a directory before writing')
   if (paths.mode !== 'content') {
-    throw new ScaffoldError('No content folder is active (in-place mode). Run `npm run init` first, or set LECTURE_CONTENT_DIR.')
+    throw new ScaffoldError('No content folder is active (in-place mode). Run `npm run init` first, or set CONTENT_DIR.')
   }
   if (paths.demo) {
     // S6: the fallback demo content ships with the engine; authoring commands never write into it
     throw new ScaffoldError(
       `No content folder yet: the site shows the engine's demo content (${paths.root}). ` +
-        'Run `npm run init` first, or set LECTURE_CONTENT_DIR.',
+        'Run `npm run init` first, or set CONTENT_DIR to your own directory.',
     )
   }
+  assertNotSymlink(paths.root, 'content root')
 }
 
 export async function loadContentGroups(paths: ContentPaths): Promise<GroupLike[]> {
@@ -275,7 +305,7 @@ export async function newGroup(input: NewGroupInput, options: { paths?: ContentP
 
   const groupDir = path.join(paths.lecturesDir, ...input.dir.split('/'))
   const indexFile = path.join(groupDir, 'index.md')
-  if (fs.existsSync(indexFile)) throw new ScaffoldError(`Refusing to overwrite ${indexFile}`)
+  assertNewContentFile(paths, indexFile)
 
   const before = fs.readFileSync(paths.groups, 'utf8')
   const after = appendGroupEntry(before, renderGroupEntry(input))
@@ -310,6 +340,8 @@ export interface NewLectureInput {
   minutes?: number
   /** Also write the English translation skeleton with this title. */
   titleEn?: string
+  /** Also write a Chinese translation when the root language is English. */
+  titleZh?: string
 }
 
 export function lectureStem(n: number): string {
@@ -487,21 +519,29 @@ export async function newLecture(input: NewLectureInput, options: { paths?: Cont
   if (taken.includes(n)) throw new ScaffoldError(`${group.dir}/${lectureStem(n)}.md already exists`)
 
   const lang = await readRootLanguage(paths)
+  const translatedLang: RootLanguage = lang === 'en' ? 'zh-CN' : 'en'
+  const translatedTitle = lang === 'en' ? input.titleZh : input.titleEn
+  if ((lang === 'en' && input.titleEn !== undefined) || (lang === 'zh-CN' && input.titleZh !== undefined)) {
+    throw new ScaffoldError(`The root language is ${lang}: use --title for its title and --title-${lang === 'en' ? 'zh' : 'en'} for a translation`)
+  }
+  if (translatedTitle !== undefined && translatedTitle.trim() === '') throw new ScaffoldError('The translation title must not be empty')
   const required = readCheckConfig(paths).requiredHeadings.map((h) => h.heading)
   const files: string[] = []
   const file = path.join(lectureDir, `${lectureStem(n)}.md`)
+  const translatedFile = translatedTitle === undefined ? null : path.join(translationDirOf(paths, localeKeyOf(translatedLang), group.dir), `${lectureStem(n)}.md`)
+  assertNewContentFile(paths, file)
+  if (translatedFile) assertNewContentFile(paths, translatedFile)
   writeNewFile(
     file,
     renderLecture({ lang, groupId: group.id, n, title: input.title.trim(), node: input.node, difficulty: input.difficulty, minutes: input.minutes, requiredHeadings: required }),
   )
   files.push(file)
-  if (input.titleEn) {
-    const enFile = path.join(translationDirOf(paths, 'en', group.dir), `${lectureStem(n)}.md`)
+  if (translatedFile && translatedTitle !== undefined) {
     writeNewFile(
-      enFile,
-      renderLecture({ lang: 'en', groupId: group.id, n, title: input.titleEn.trim(), node: input.node, difficulty: input.difficulty, minutes: input.minutes }),
+      translatedFile,
+      renderLecture({ lang: translatedLang, groupId: group.id, n, title: translatedTitle.trim(), node: input.node, difficulty: input.difficulty, minutes: input.minutes }),
     )
-    files.push(enFile)
+    files.push(translatedFile)
   }
   return { group, n, files: files.map((f) => path.relative(paths.root, f).replace(/\\/g, '/')) }
 }

@@ -5,9 +5,9 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useData, useRoute, withBase } from 'vitepress'
-import { getRootLang, pickLocalized, type MessageKey } from '../../i18n/index.ts'
+import { getRootLang, langLabel, pickLocalized, type MessageKey } from '../../i18n/index.ts'
 import { useT } from '../../i18n/useT.ts'
-import type { GroupI18n, I18nPages } from '../../i18n/data.ts'
+import type { GroupI18n, I18nLectureMeta, I18nPages } from '../../i18n/data.ts'
 import { getLocaleKeys } from '../core/locales'
 import { localizedLecture } from '../core/langLinks'
 import { parseLecture } from '../core/route'
@@ -55,6 +55,8 @@ const propsData = computed(() => {
 
   const localeKey = localeIndex.value === 'root' ? '' : localeIndex.value
   const i18nPages = ((theme.value as { i18nPages?: I18nPages }).i18nPages) ?? {}
+  const i18nLectureMeta = (theme.value as { i18nLectureMeta?: I18nLectureMeta }).i18nLectureMeta
+  const rootLang = getRootLang()
   const fm = frontmatter.value as { title?: string; order?: number; description?: string }
   const lecId = lectureIdOf(group.dir, lec.lectureNo)
 
@@ -62,21 +64,25 @@ const propsData = computed(() => {
   const idx = list.findIndex((item) => item.n === lec.lectureNo)
   const toLink = (item: { n: number; text: string; link: string } | undefined) => {
     if (!item) return null
-    const v = localizedLecture(item.link, item.text, localeKey, i18nPages)
-    return { label: v.title, href: withBase(v.path) }
+    const v = localizedLecture(item.link, item.text, localeKey, i18nPages, i18nLectureMeta, rootLang)
+    return {
+      label: v.title,
+      href: withBase(v.path),
+      ...(v.titleLang ? { titleLang: v.titleLang } : {}),
+      ...(!v.translated ? { originalLabel: t('group.badge.original', { root: langLabel(lang.value, rootLang) }) } : {}),
+    }
   }
 
   const parsedDesc = parseLectureDescription(fm.description ?? '')
-  const rawTitle = (fm.title || list[idx]?.text || '').trim()
+  const rawTitle = (fm.title || toLink(list[idx])?.label || '').trim()
   const title = parseLectureTitle(rawTitle)
-  const rootLang = getRootLang()
   const status: ProgressStatus = mounted.value ? progress.statusOf(lecId) : 'not_started'
 
   return {
     code: `${group.id}-L${pad2(lec.lectureNo)}`,
     groupId: group.id,
     groupTitle: pickLocalized(group, lang.value, 'title'),
-    category: group.category ?? '',
+    category: pickLocalized(group, lang.value, 'category'),
     catSlot: group.catSlot ?? 1,
     eyebrow: t('lecture.tb.eyebrow', { n: lec.lectureNo }),
     title,
@@ -88,7 +94,7 @@ const propsData = computed(() => {
     statusLabel: t(STATUS_KEYS[status]),
     prev: idx > 0 ? toLink(list[idx - 1]) : null,
     next: idx >= 0 && idx + 1 < list.length ? toLink(list[idx + 1]) : null,
-    notionLang: lang.value === rootLang ? '' : rootLang,
+    notionLang: lang.value === rootLang || group.i18n?.[lang.value]?.title ? '' : rootLang,
     labels: {
       node: t('lecture.tb.node'),
       difficulty: t('lecture.tb.difficulty'),

@@ -94,7 +94,7 @@ import { setLocaleKeys, localeKeysOf } from './core/locales'
 import { reclamationAppFeature } from './core/reclamation'
 import { normalisePath, parseLecture, splitLocale } from './core/route'
 import { setReaderLang } from './core/readerLang'
-import { DEFAULT_ROOT_LANG, getRootLang, normalizeLang, setRootLang, type LangCode } from '../i18n/index.ts'
+import { DEFAULT_ROOT_LANG, configureSiteMessages, getRootLang, normalizeLang, setRootLang, type LangCode } from '../i18n/index.ts'
 import { ensureDashboardLocaleLoaded, ensureLocaleLoaded } from '../i18n/loader.ts'
 import { configureProgress, matchesTempGroupContext, progressRuntime, progressStore, registerProgressDebugPanel, setTempGroupResolver } from './progress/progressStore'
 import { startNotionBridge } from './progress/notionBridge'
@@ -139,6 +139,7 @@ export default {
   },
   // 首页与组内页都用组件渲染，数据来自 themeConfig.groups（groups.mts 单一来源）
   async enhanceApp({ app, router, siteData }) {
+    configureSiteMessages(siteData.value.themeConfig.lectureMessages ?? {})
     // P2d: tell client code which locales exist (storage keys ignore the prefix) and which language `/` is in
     // (translate() falls back to it). Runs on the server render as well, before any component.
     const localeKeys = localeKeysOf(siteData.value.locales)

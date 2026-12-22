@@ -412,6 +412,7 @@ describe('WP-4 api/auth.ts', () => {
 
 describe('WP-4 DashboardLogin.vue', () => {
   afterEach(() => {
+    mockLang.value = 'zh-CN'
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -423,6 +424,27 @@ describe('WP-4 DashboardLogin.vue', () => {
     { id: 'oidc', name: 'OpenID Connect', description: 'SSO slot', enabled: false, implemented: false, extensible: true },
     { id: 'totp', name: 'TOTP 2FA', description: '2FA slot', enabled: false, implemented: false, extensible: true },
   ]
+
+  it.each([
+    ['en', 'The sign-in credentials were not recognized.'],
+    ['zh-CN', '未识别此登录凭据。'],
+  ])('localizes a rejected sign-in in %s from the error code', async (locale, message) => {
+    mockLang.value = locale
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+      input === '/api/auth/login'
+        ? jsonRes({ error: 'invalid_credentials', message: 'Raw server message' }, 401)
+        : jsonRes({ authenticated: false, needsBootstrap: false }),
+    ))
+    const wrapper = mount(DashboardLogin, { props: { methods: methodsFixture } })
+    await flushPromises()
+    await wrapper.get('[data-login-username]').setValue('reader')
+    await wrapper.get('[data-login-password]').setValue('example-password')
+    await wrapper.get('[data-login-form]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-login-error]').text()).toBe(message)
+    expect(wrapper.emitted('authenticated')).toBeUndefined()
+    wrapper.unmount()
+  })
 
   it('renders bootstrap form when needsBootstrap is true and emits authenticated on submit', async () => {
     const authStatus: AuthStatus = {

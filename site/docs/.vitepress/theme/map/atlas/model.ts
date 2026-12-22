@@ -25,6 +25,7 @@ export interface AtlasLec {
   id: string
   n: number
   title: string
+  titleLang?: string
   link: string
   groupId: string
   untranslated: boolean
@@ -53,6 +54,7 @@ export interface AtlasNode {
   lec: AtlasLec[]
   /** Category name, group title, phase name, lecture title. */
   name: string
+  nameLang?: string
   group: AtlasGroupRef | null
   lecture: AtlasLec | null
   /** Index among the phases of its group / among the categories. */
@@ -120,6 +122,7 @@ export function buildAtlasTree(data: CurriculumData): AtlasTree {
     if (!cat) {
       const taken = [...byId.keys()].filter((k) => k.startsWith(`cat-${g.catSlot}`)).length
       cat = makeNode('cat', taken === 0 ? `cat-${g.catSlot}` : `cat-${g.catSlot}-${taken}`, 1, root, g.catSlot, g.category)
+      if (g.categoryLang) cat.nameLang = g.categoryLang
       cat.idx = root.kids.length
       cats.set(key, cat)
       root.kids.push(cat)
@@ -129,8 +132,9 @@ export function buildAtlasTree(data: CurriculumData): AtlasTree {
     const lecs: AtlasLec[] = g.lectures
       .slice()
       .sort((a, b) => a.n - b.n)
-      .map((l) => ({ id: l.id, n: l.n, title: l.title, link: l.link, groupId: g.id, untranslated: l.untranslated === true }))
+      .map((l) => ({ id: l.id, n: l.n, title: l.title, link: l.link, groupId: g.id, untranslated: l.untranslated === true, ...(l.titleLang ? { titleLang: l.titleLang } : {}) }))
     const gn = makeNode('group', g.id, 2, cat, g.catSlot, g.title)
+    if (g.titleLang) gn.nameLang = g.titleLang
     gn.group = ref
     gn.lec = lecs
     cat.kids.push(gn)
@@ -142,6 +146,7 @@ export function buildAtlasTree(data: CurriculumData): AtlasTree {
 
     const leaves = lecs.map((l) => {
       const leaf = makeNode('lec', l.id, 4, null, g.catSlot, l.title)
+      if (l.titleLang) leaf.nameLang = l.titleLang
       leaf.group = ref
       leaf.lecture = l
       leaf.lec = [l]

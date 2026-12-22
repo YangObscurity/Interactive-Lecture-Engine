@@ -5,8 +5,8 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useT } from '../../i18n/useT.ts'
+import { authErrorKey } from './authError'
 import {
-  ApiHttpError,
   bootstrapAdmin,
   fetchAuthMethods,
   fetchAuthStatus,
@@ -134,12 +134,6 @@ onMounted(async () => {
   }
 })
 
-function extractError(err: unknown): string {
-  if (err instanceof ApiHttpError) return err.message || err.error
-  if (err instanceof Error) return err.message
-  return String(err)
-}
-
 async function onSubmit(): Promise<void> {
   errorMessage.value = ''
   const username = form.username.trim()
@@ -181,7 +175,7 @@ async function onSubmit(): Promise<void> {
         })
     emit('authenticated', result)
   } catch (err) {
-    errorMessage.value = extractError(err)
+    errorMessage.value = t(authErrorKey(err, isBootstrap.value ? 'dsh.login.errBootstrap' : 'dsh.login.errSignIn'))
   } finally {
     form.password = ''
     form.confirmPassword = ''
@@ -203,7 +197,7 @@ async function onPasskeyLogin(): Promise<void> {
     })
     emit('authenticated', result)
   } catch (err) {
-    errorMessage.value = extractError(err)
+    errorMessage.value = t(authErrorKey(err, 'dsh.login.errPasskey'))
   } finally {
     submitting.value = false
   }
