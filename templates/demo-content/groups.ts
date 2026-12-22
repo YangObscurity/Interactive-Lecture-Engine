@@ -1,6 +1,6 @@
 /**
  * groups.ts of the engine's e2e demo content (templates/demo-content, ABOUT.md there).
- * Nine groups in three categories; LOG has an English translation (lectures/en/log/).
+ * Nine groups in three categories; all 46 lectures have paired English versions (lectures/en/).
  */
 
 export const GROUPS = [
@@ -21,7 +21,8 @@ export const GROUPS = [
         title: 'Measurement and Estimation',
         tagline: 'From units to error bars: reading numbers well',
         summary: 'Six demo lectures: units, significant figures, error, spread, reading plots and dimension checks.',
-        category: 'Foundations'
+        category: 'Foundations',
+        tags: ['Demo', 'Measurement']
       }
     }
   },
@@ -42,7 +43,8 @@ export const GROUPS = [
         title: 'Logic and Reasoning',
         tagline: 'Propositions, conditionals and short proofs',
         summary: 'Five demo lectures: truth tables, conditionals, moving from examples to proofs, sets and quantifiers, counterexamples and proof by contradiction.',
-        category: 'Foundations'
+        category: 'Foundations',
+        tags: ['Demo', 'Logic']
       }
     }
   },
@@ -63,7 +65,8 @@ export const GROUPS = [
         title: 'Probability and Statistics',
         tagline: 'From frequencies to samples: working with chance',
         summary: 'Six demo lectures: chance and frequency, conditional probability, expected value, distributions and histograms, sampling and estimation, correlation and causation.',
-        category: 'Foundations'
+        category: 'Foundations',
+        tags: ['Demo', 'Probability']
       }
     }
   },
@@ -84,7 +87,8 @@ export const GROUPS = [
         title: 'Geometry and Drawing',
         tagline: 'Coordinates, angles and scale: shapes you can compute',
         summary: 'Five demo lectures: coordinates and vectors, angles and trigonometry, scale and similarity, estimating area and volume, coordinate transforms.',
-        category: 'Foundations'
+        category: 'Foundations',
+        tags: ['Demo', 'Geometry']
       }
     }
   },
@@ -105,7 +109,8 @@ export const GROUPS = [
         title: 'Planning and Scheduling',
         tagline: 'Split the work, find the order, keep a buffer',
         summary: 'Five demo lectures: breaking work down, the critical path, estimation buffers, resource levelling and retrospectives.',
-        category: 'Applications'
+        category: 'Applications',
+        tags: ['Demo', 'Planning']
       }
     }
   },
@@ -126,7 +131,8 @@ export const GROUPS = [
         title: 'Tables and Tidy Data',
         tagline: 'One row per record, then summaries',
         summary: 'Five demo lectures: tidy tables, grouped summaries, missing values and cleaning, pivoting and reshaping, a reproducible tidying workflow.',
-        category: 'Applications'
+        category: 'Applications',
+        tags: ['Demo', 'Data']
       }
     }
   },
@@ -147,7 +153,8 @@ export const GROUPS = [
         title: 'Charts and Visualisation',
         tagline: 'Pick the right chart, draw it clearly, never mislead',
         summary: 'Five demo lectures: choosing a chart, axes and scales, colour and contrast, misleading charts, telling a story with data.',
-        category: 'Applications'
+        category: 'Applications',
+        tags: ['Demo', 'Visualisation']
       }
     }
   },
@@ -168,7 +175,8 @@ export const GROUPS = [
         title: 'Experiment Design',
         tagline: 'Ask a testable question, then design the comparison',
         summary: 'Five demo lectures: testable questions, variables and controls, randomisation and replication, records and reproducibility, from results to conclusions.',
-        category: 'Methods'
+        category: 'Methods',
+        tags: ['Demo', 'Experiments']
       }
     }
   },
@@ -189,7 +197,8 @@ export const GROUPS = [
         title: 'Technical Writing',
         tagline: 'Lead with the conclusion, then the evidence',
         summary: 'Four demo lectures: leading with the conclusion, paragraphs and structure, captions for charts and figures, reviewing and revising.',
-        category: 'Methods'
+        category: 'Methods',
+        tags: ['Demo', 'Writing']
       }
     }
   }
