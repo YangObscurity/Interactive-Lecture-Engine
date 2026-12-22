@@ -271,7 +271,7 @@ export async function ensureHoverSummariesLoaded(): Promise<Record<string, Conce
       }
     }
 
-    const pubPayload = await fetchJsonSafe(withBaseUrl('/concepts-hover.json'), 'omit')
+    const pubPayload = await fetchJsonSafe(withBaseUrl('/concepts-hover.json'), 'same-origin')
     if (pubPayload) Object.assign(merged, pubPayload.items)
 
     const accessCfg = lectureAccessOf(runtimeOpts.siteData())

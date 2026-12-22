@@ -83,7 +83,10 @@ export function conceptHoverUrl(tier: string, inlineTier: string, withBase: (p: 
   return withBase(`${tierBasePath(tier)}/concepts-hover.json`)
 }
 
-export function conceptBacklinksUrl(tier: string, withBase: (p: string) => string): string {
+export function conceptBacklinksUrl(tier: string, withBase: (p: string) => string, inlineTier?: string): string {
+  if (tier === TIER_PUBLIC || (inlineTier !== undefined && tier === inlineTier)) {
+    return withBase('/concepts-backlinks.json')
+  }
   return withBase(`${tierBasePath(tier)}/concepts-backlinks.json`)
 }
 

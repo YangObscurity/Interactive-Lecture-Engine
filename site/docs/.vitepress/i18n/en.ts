@@ -930,6 +930,9 @@ export const en: CoreMessages = {
   'dashboard.conceptsSelectionSource': 'Selection source',
   'dashboard.conceptsOccurrences': 'Occurrences',
   'dashboard.conceptsNoneSource': 'Not recorded',
+  'dashboard.conceptsLoadError': 'Failed to load concepts index. Check your session or reload to retry.',
+  'dashboard.conceptsReviewedAt': 'Reviewed',
+  'dashboard.conceptsLinkedLectures': 'Linked lectures',
   'dashboard.conceptsCountDrafts': '{n} draft(s)',
   'dashboard.conceptsCountPublished': '{n} published',
 }

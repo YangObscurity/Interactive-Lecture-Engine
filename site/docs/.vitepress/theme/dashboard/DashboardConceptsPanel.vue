@@ -8,12 +8,20 @@
  *   - Preview link, inline Markdown verify/edit, confirm-with-diff & occurrence choice, discard draft,
  *     and delete with multi-lecture impact preview.
  * Online Production Mode (`isDevMode === false`):
- *   - Strictly read-only (lists public `/concepts-hover.json` concepts if present, no write controls).
+ *   - Strictly read-only (merges public + readable restricted `/concepts-hover.json` and
+ *     `/concepts-backlinks.json`, no write controls).
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { withBase } from 'vitepress'
 import { useT } from '../../i18n/useT.ts'
-import type { ConceptHoverPayload } from '../../concepts/frontmatter'
+import { tierBasePath } from '../../access/tiers'
+import type {
+  ConceptBacklinkPayload,
+  ConceptHoverEntry,
+  ConceptHoverPayload,
+  ConceptRelatedLecture,
+} from '../../concepts/frontmatter'
+import { useAccess } from '../access/useAccess'
 import {
   confirmConceptInDev,
   deleteConceptInDev,
@@ -40,6 +48,7 @@ const props = withDefaults(
 )
 
 const { t } = useT()
+const { readable, version: accessVersion } = useAccess()
 
 const items = ref<ConceptListItem[]>([])
 const loading = ref(false)
@@ -47,6 +56,7 @@ const busy = ref(false)
 const selectedKey = ref('')
 const feedback = ref('')
 const feedbackIsError = ref(false)
+let refreshSeq = 0
 
 const editing = ref(false)
 const draftRaw = ref('')
@@ -80,18 +90,102 @@ function statusTextOf(item: ConceptListItem): string {
   return t('concepts.statusPublished')
 }
 
+function isHoverPayload(v: unknown): v is ConceptHoverPayload {
+  if (!v || typeof v !== 'object') return false
+  const itemsObj = (v as { items?: unknown }).items
+  return Boolean(itemsObj && typeof itemsObj === 'object' && !Array.isArray(itemsObj))
+}
+
+function isBacklinkPayload(v: unknown): v is ConceptBacklinkPayload {
+  if (!v || typeof v !== 'object') return false
+  const linksObj = (v as { links?: unknown }).links
+  return Boolean(linksObj && typeof linksObj === 'object' && !Array.isArray(linksObj))
+}
+
+async function fetchConceptJson<T>(url: string, validate: (v: unknown) => v is T): Promise<T | null> {
+  try {
+    const res = await fetch(url, { credentials: 'same-origin' })
+    if (!res.ok) return null
+    const ct = (res.headers.get('content-type') ?? '').toLowerCase()
+    if (ct.includes('text/html') || ct.includes('application/xhtml')) return null
+    const json: unknown = await res.json()
+    return validate(json) ? json : null
+  } catch {
+    return null
+  }
+}
+
 async function refreshList(): Promise<void> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return
+  const seq = ++refreshSeq
   loading.value = true
+  if (!props.isDevMode || feedbackIsError.value) {
+    feedback.value = ''
+    feedbackIsError.value = false
+  }
   try {
     if (props.isDevMode) {
-      items.value = await fetchDevConceptsList()
+      const next = await fetchDevConceptsList()
+      if (seq !== refreshSeq) return
+      items.value = next
     } else {
-      const res = await fetch(withBase('/concepts-hover.json'), { credentials: 'omit' }).catch(() => null)
-      if (res?.ok) {
-        const json = (await res.json()) as Partial<ConceptHoverPayload>
-        const entries = Object.values(json.items ?? {})
-        items.value = entries.map((e) => ({
+      const tiers = readable.value
+      const hoverUrls = [
+        withBase('/concepts-hover.json'),
+        ...tiers.map((id) => withBase(`${tierBasePath(id)}/concepts-hover.json`)),
+      ]
+      const backlinkUrls = [
+        withBase('/concepts-backlinks.json'),
+        ...tiers.map((id) => withBase(`${tierBasePath(id)}/concepts-backlinks.json`)),
+      ]
+      const [hoverPayloads, backlinkPayloads] = await Promise.all([
+        Promise.all(hoverUrls.map((u) => fetchConceptJson(u, isHoverPayload))),
+        Promise.all(backlinkUrls.map((u) => fetchConceptJson(u, isBacklinkPayload))),
+      ])
+      if (seq !== refreshSeq) return
+
+      const validHovers = hoverPayloads.filter((p): p is ConceptHoverPayload => p !== null)
+      const hasHoverFailure = hoverPayloads.some((p) => p === null)
+      if (validHovers.length === 0) {
+        items.value = []
+        feedback.value = t('dashboard.conceptsLoadError')
+        feedbackIsError.value = true
+        return
+      }
+      if (hasHoverFailure) {
+        feedback.value = t('dashboard.conceptsLoadError')
+        feedbackIsError.value = true
+      }
+
+      const mergedHover: Record<string, ConceptHoverEntry> = {}
+      for (const payload of validHovers) {
+        Object.assign(mergedHover, payload.items)
+      }
+
+      const mergedLinks = new Map<string, Map<string, ConceptRelatedLecture>>()
+      for (const payload of backlinkPayloads) {
+        if (!payload) continue
+        for (const [slug, list] of Object.entries(payload.links)) {
+          if (!Array.isArray(list)) continue
+          let byLecture = mergedLinks.get(slug)
+          if (!byLecture) {
+            byLecture = new Map()
+            mergedLinks.set(slug, byLecture)
+          }
+          for (const lec of list) {
+            if (!lec || typeof lec.lecturePath !== 'string') continue
+            if (!byLecture.has(lec.lecturePath)) {
+              byLecture.set(lec.lecturePath, lec)
+            }
+          }
+        }
+      }
+
+      const entries = Object.values(mergedHover).sort((a, b) => a.slug.localeCompare(b.slug))
+      items.value = entries.map((e) => {
+        const lectures = [...(mergedLinks.get(e.slug)?.values() ?? [])].sort((a, b) => a.code.localeCompare(b.code))
+        const occurrenceCount = lectures.reduce((sum, l) => sum + (Number(l.count) || 0), 0)
+        return {
           slug: e.slug,
           term: e.term,
           english: e.english,
@@ -101,26 +195,26 @@ async function refreshList(): Promise<void> {
           summary: e.summary,
           status: e.status,
           generatedBy: '',
-          reviewedAt: '',
+          reviewedAt: e.reviewedAt ?? '',
           previewUrl: e.url,
-          occurrenceCount: 0,
-          lectures: [],
+          occurrenceCount,
+          lectures,
           hasUnverified: false,
           unverifiedLines: [],
           sourcesCount: 0,
           body: '',
           raw: '',
           hasSelectionContext: false,
-        }))
-      } else {
-        items.value = []
-      }
+        }
+      })
     }
     if (items.value.length > 0 && !items.value.some((i) => itemKeyOf(i) === selectedKey.value)) {
       selectedKey.value = itemKeyOf(items.value[0]!)
     }
   } finally {
-    loading.value = false
+    if (seq === refreshSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -128,7 +222,7 @@ onMounted(() => {
   void refreshList()
 })
 
-watch(() => props.isDevMode, () => {
+watch([() => props.isDevMode, accessVersion], () => {
   void refreshList()
 })
 
@@ -137,7 +231,10 @@ function selectItem(slug: string, status: ConceptListItem['status']): void {
   editing.value = false
   confirmPreview.value = null
   deleteImpact.value = null
-  feedback.value = ''
+  if (props.isDevMode) {
+    feedback.value = ''
+    feedbackIsError.value = false
+  }
 }
 
 function startEdit(): void {
@@ -294,10 +391,19 @@ async function handleExecuteDelete(): Promise<void> {
       {{ canWrite ? t('dsh.fig.conceptsOnlineAuthorHint') : t('dashboard.conceptsDevOnlyHint') }}
     </p>
 
+    <p
+      v-if="feedback && feedbackIsError && (items.length === 0 || !isDevMode)"
+      class="db-muted"
+      role="alert"
+      data-concepts-error
+      style="color: var(--lec-danger)"
+    >
+      {{ feedback }}
+    </p>
     <p v-if="loading && items.length === 0" class="db-muted">{{ t('dashboard.loading') }}</p>
-    <p v-else-if="items.length === 0" class="db-muted" data-concepts-empty>{{ t('dashboard.conceptsEmpty') }}</p>
+    <p v-else-if="items.length === 0 && !feedbackIsError" class="db-muted" data-concepts-empty>{{ t('dashboard.conceptsEmpty') }}</p>
 
-    <div v-else class="dc-split">
+    <div v-else-if="items.length > 0" class="dc-split">
       <!-- Left list -->
       <div class="dc-list" role="listbox" :aria-label="t('dashboard.conceptsTitle')">
         <button
@@ -343,7 +449,7 @@ async function handleExecuteDelete(): Promise<void> {
         <p class="dc-summary">{{ activeItem.summary }}</p>
 
         <div class="lec-concept-meta-line" style="margin-bottom:0.75rem;">
-          <span class="lec-concept-meta-item">
+          <span v-if="isDevMode || activeItem.selectionSource" class="lec-concept-meta-item">
             {{ t('dashboard.conceptsSelectionSource') }}:
             <strong>{{ activeItem.selectionSource || t('dashboard.conceptsNoneSource') }}</strong>
           </span>
@@ -354,6 +460,10 @@ async function handleExecuteDelete(): Promise<void> {
           <span class="lec-concept-meta-item">
             {{ t('concepts.metaGroups') }}:
             <strong>{{ activeItem.groups.join(', ') }}</strong>
+          </span>
+          <span v-if="activeItem.reviewedAt" class="lec-concept-meta-item" data-concept-reviewed-at>
+            {{ t('dashboard.conceptsReviewedAt') }}:
+            <strong>{{ activeItem.reviewedAt }}</strong>
           </span>
         </div>
 
@@ -410,6 +520,22 @@ async function handleExecuteDelete(): Promise<void> {
               {{ t('concepts.actionDelete') }}
             </button>
           </template>
+        </div>
+
+        <div v-if="activeItem.lectures.length > 0" style="margin-top:0.85rem;" data-concept-lectures>
+          <p class="dc-sub">{{ t('dashboard.conceptsLinkedLectures') }}</p>
+          <div class="lec-concept-meta-line">
+            <a
+              v-for="lec in activeItem.lectures"
+              :key="lec.lecturePath"
+              :href="withBase(lec.lecturePath)"
+              class="db-chip"
+              data-concept-lecture-link
+            >
+              <span>{{ lec.code }} · {{ lec.title }}</span>
+              <span class="db-muted">({{ t('concepts.occurrenceTimes', { n: lec.count }) }})</span>
+            </a>
+          </div>
         </div>
 
         <div v-if="editing" class="lec-diff-panel" data-dc-editor>
@@ -495,7 +621,7 @@ async function handleExecuteDelete(): Promise<void> {
           </div>
         </div>
 
-        <p v-if="feedback" :style="{ margin: '0.6rem 0 0', fontSize: '0.82rem', color: feedbackIsError ? 'var(--lec-danger)' : 'var(--lec-done-text)' }">
+        <p v-if="feedback && (isDevMode || !feedbackIsError)" :style="{ margin: '0.6rem 0 0', fontSize: '0.82rem', color: feedbackIsError ? 'var(--lec-danger)' : 'var(--lec-done-text)' }">
           {{ feedback }}
         </p>
       </div>

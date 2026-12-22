@@ -71,6 +71,7 @@ export interface ConceptHoverEntry {
   groups: string[]
   summary: string
   status: ConceptStatus
+  reviewedAt?: string
   url: string
 }
 
