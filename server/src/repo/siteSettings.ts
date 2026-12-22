@@ -8,6 +8,8 @@ export const RESERVED_DOMAIN_SETTING_KEYS: ReadonlySet<string> = new Set([
   'companion_prompts',
   'last_check_report',
   'gateway_auth_seen',
+  'notion_sync',
+  'notion_sync_last_run',
 ])
 
 export interface SiteSettingRow<T = unknown> {

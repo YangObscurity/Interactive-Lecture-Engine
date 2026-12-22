@@ -20,6 +20,21 @@ import {
   isAdminOverview,
 } from '../../docs/.vitepress/theme/api/admin'
 import { SETTINGS } from '../../config/schema.ts'
+import { dashboardEn } from '../../docs/.vitepress/i18n/dashboard.en.ts'
+import { dashboardZhCN } from '../../docs/.vitepress/i18n/dashboard.zh-CN.ts'
+
+const ALLOWED_DASHBOARD_I18N_TOKEN_KEYS = [
+  'dsh.ns.onlineOnlyWhy',
+  'dsh.ns.tokenLabel',
+  'dsh.ns.tokenMissingBanner',
+] as const
+
+const SECRET_VALUE_PATTERNS = [
+  /\bntn_[A-Za-z0-9_-]{16,}\b/,
+  /\bsecret_[A-Za-z0-9_-]{16,}\b/,
+  /BEGIN [A-Z ]*PRIVATE KEY/,
+  /\bNOTION_TOKEN\s*=/,
+] as const
 
 const GROUPS = [
   { id: 'G01', dir: 'g01' },
@@ -367,10 +382,13 @@ describe('P6.5 WP-D2 dashboard client, exclusions & dev middleware', () => {
     })
     expect(noToken.status).toBe(403)
 
-    // Built dist checks (if dist exists, verify zero /__lecture/api or secret key leakage)
+    // Built dist checks (if dist exists, verify zero /__lecture/api or secret leakage)
     const distDir = path.resolve(__dirname, '../../docs/.vitepress/dist')
     if (fs.existsSync(path.join(distDir, 'dashboard.html'))) {
       const secretKeys = SETTINGS.filter((s) => s.kind === 'secret').map((s) => s.key)
+      const liveSecretValues = secretKeys
+        .map((sk) => process.env[sk]?.trim() ?? '')
+        .filter((v) => v.length >= 8)
       const assetsDir = path.join(distDir, 'assets')
       const files = fs.existsSync(assetsDir)
         ? fs
@@ -382,10 +400,31 @@ describe('P6.5 WP-D2 dashboard client, exclusions & dev middleware', () => {
       for (const file of files) {
         const txt = fs.readFileSync(file, 'utf8')
         expect(txt, file).not.toContain('/__lecture/api')
+        for (const pattern of SECRET_VALUE_PATTERNS) {
+          expect(txt, `${file} matches ${pattern}`).not.toMatch(pattern)
+        }
+        for (const val of liveSecretValues) {
+          expect(txt, `${file} contains a live secret value`).not.toContain(val)
+        }
+        const localeMatch = /^dashboard\.(en|zh-CN)\.[^/\\]+\.js$/.exec(path.basename(file))
+        let scrubbed = txt
+        if (localeMatch) {
+          const dict = localeMatch[1] === 'en' ? dashboardEn : dashboardZhCN
+          for (const key of ALLOWED_DASHBOARD_I18N_TOKEN_KEYS) {
+            const raw = dict[key]
+            scrubbed = scrubbed.replaceAll(raw, '')
+            const escaped = JSON.stringify(raw).slice(1, -1)
+            if (escaped !== raw) scrubbed = scrubbed.replaceAll(escaped, '')
+          }
+        }
         for (const sk of secretKeys) {
-          expect(txt, `${file} contains ${sk}`).not.toContain(sk)
+          if (localeMatch && sk === 'NOTION_TOKEN') {
+            expect(scrubbed, `${file} contains unexpected ${sk}`).not.toContain(sk)
+          } else {
+            expect(txt, `${file} contains ${sk}`).not.toContain(sk)
+          }
         }
       }
     }
-  }, 30_000) // spins up the dev middleware and real config files: ~0.5 s alone, much slower when the suite runs in parallel
+  }, 90_000) // spins up the dev middleware and real config files: ~0.5 s alone, much slower when the suite runs in parallel
 })

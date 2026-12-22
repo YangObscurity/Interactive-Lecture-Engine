@@ -693,3 +693,30 @@ html:has(.lec-dashboard .db-savebar) { scroll-padding-bottom: 72px; }
   .lec-dashboard .db-navsel-row { display: flex; position: sticky; top: calc(var(--vp-nav-height, 64px) + 4px); z-index: 4; }
   .lec-dashboard .db-navsel-row .db-navsel { flex: 1 1 auto; position: static; }
 }
+
+/* ── Notion dynamic sync panel ── */
+.lec-dashboard .db-ns-kws { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 12px; }
+.lec-dashboard .db-ns-kw-fld { display: grid; gap: 4px; min-width: 0; }
+.lec-dashboard .db-ns-kw-lbl { font-size: 12px; color: var(--lec-text-muted); font-weight: 600; }
+.lec-dashboard .db-ns-optrow { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.lec-dashboard .db-ns-thresh { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--lec-text-muted); }
+.lec-dashboard .db-ns-num { width: 7.5em; min-height: 34px; font-size: 14px; padding: 4px 8px; }
+.lec-dashboard .db-ns-cnt { font: 600 11.5px var(--lec-font-mono); color: var(--lec-text-muted); padding: 0 6px; border: 1px solid var(--lec-border); border-radius: var(--db-pill); background: var(--lec-surface); }
+.lec-dashboard .db-tabs [role='tab'][aria-selected='true'] .db-ns-cnt { border-color: currentColor; background: transparent; color: inherit; }
+.lec-dashboard .db-ns-diff { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lec-dashboard .db-ns-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: var(--db-pill); border: 1px solid var(--lec-border); background: var(--lec-surface); color: var(--lec-text); font-size: 12px; }
+.lec-dashboard .db-ns-pill.add { border-color: var(--lec-done); color: var(--lec-done-text, var(--lec-text)); background: var(--db-tint); }
+.lec-dashboard .db-ns-pill.del { border-color: var(--lec-danger); color: var(--lec-danger); background: var(--lec-danger-tint, color-mix(in srgb, var(--lec-danger) 10%, transparent)); }
+.lec-dashboard .db-ns-apply-meta { padding: 10px 12px; border: var(--db-line); border-radius: var(--db-r-sm); background: var(--lec-surface); display: grid; gap: 6px; font-size: 13px; }
+.lec-dashboard .db-ns-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; padding: 10px 16px; border-top: var(--db-line); background: var(--lec-surface); }
+.lec-dashboard .db-ns-actions .db-st { margin-right: auto; }
+[data-lec-theme='datasheet'] .lec-dashboard .db-ns-kw-lbl { font-family: var(--lec-font-mono); }
+[data-lec-theme='datasheet'] .lec-dashboard .db-ns-cnt,
+[data-lec-theme='datasheet'] .lec-dashboard .db-ns-pill { border-radius: 1px; font-family: var(--lec-font-mono); font-size: 11.5px; border-color: var(--lec-text-muted); }
+[data-lec-theme='datasheet'] .lec-dashboard .db-ns-pill.add { border-color: var(--lec-done); }
+[data-lec-theme='datasheet'] .lec-dashboard .db-ns-pill.del { border-color: var(--lec-danger); border-style: dashed; }
+[data-lec-theme='datasheet'] .lec-dashboard .db-ns-apply-meta { border-radius: 0; border-style: dashed; border-left: 4px solid var(--lec-text); }
+[data-lec-theme='datasheet'] .lec-dashboard .db-ns-actions { border-top: 2px solid var(--lec-text); background: var(--lec-bg); }
+@media (max-width: 720px) {
+  .lec-dashboard .db-ns-num { width: 100%; font-size: 16px; }
+}

@@ -6,7 +6,9 @@
 import type { CompanionPromptsFile } from '../../prompts/companion.ts'
 import type { SiteTexts } from '../../site-texts-schema.ts'
 import {
+  applyNotionSync,
   createOnlineBackup,
+  fetchNotionSyncConfig,
   fetchOnlineAccess,
   fetchOnlineAiTools,
   fetchOnlineBackups,
@@ -21,10 +23,12 @@ import {
   formatAdminError,
   isAdminError,
   isAdminOk,
+  previewNotionSync,
   reloadOnlineRuntime,
   restoreOnlineBackup,
   saveDevCompanionPrompts,
   saveDevSiteTexts,
+  saveNotionSyncConfig,
   saveOnlineAccess,
   saveOnlineAiTools,
   saveOnlineCompanion,
@@ -32,6 +36,9 @@ import {
   saveOnlineSetting,
   saveOnlineTexts,
   type DevDashboardStatus,
+  type NotionSyncConfig,
+  type NotionSyncConfigPayload,
+  type NotionSyncRunResult,
   type OnlineAiToolsPayload,
   type OnlineBackupEntry,
   type OnlineBackupRestoreResult,
@@ -466,6 +473,100 @@ export const dashboardClient = {
     return {
       ok: false,
       error: isAdminError(res) ? formatAdminError(res.error) : 'request_failed',
+    }
+  },
+
+  // ── Notion Dynamic Sync ─────────────────────────────────────────────────────
+  async fetchNotionSyncConfig(): Promise<{
+    ok: boolean
+    data?: NotionSyncConfigPayload
+    code?: string
+    error?: string
+  }> {
+    const res = await fetchNotionSyncConfig()
+    if (isAdminOk(res)) {
+      return { ok: true, data: res.data }
+    }
+    return {
+      ok: false,
+      code: isAdminError(res) ? res.error.code : undefined,
+      error: isAdminError(res) ? formatAdminError(res.error) : 'request_failed',
+    }
+  },
+
+  async saveNotionSyncConfig(config: NotionSyncConfig): Promise<{
+    ok: boolean
+    data?: NotionSyncConfigPayload
+    code?: string
+    error?: string
+    details?: string[]
+  }> {
+    const res = await saveNotionSyncConfig(config)
+    if (isAdminOk(res)) {
+      return { ok: true, data: res.data }
+    }
+    const details =
+      isAdminError(res) && Array.isArray(res.error.details)
+        ? res.error.details.filter((x): x is string => typeof x === 'string')
+        : undefined
+    return {
+      ok: false,
+      code: isAdminError(res) ? res.error.code : undefined,
+      error: isAdminError(res) ? formatAdminError(res.error) : 'request_failed',
+      ...(details ? { details } : {}),
+    }
+  },
+
+  async previewNotionSync(payload?: {
+    config?: NotionSyncConfig
+    targetUserId?: string
+  }): Promise<{
+    ok: boolean
+    data?: NotionSyncRunResult
+    code?: string
+    error?: string
+    details?: string[]
+  }> {
+    const res = await previewNotionSync(payload)
+    if (isAdminOk(res)) {
+      return { ok: true, data: res.data }
+    }
+    const details =
+      isAdminError(res) && Array.isArray(res.error.details)
+        ? res.error.details.filter((x): x is string => typeof x === 'string')
+        : undefined
+    return {
+      ok: false,
+      code: isAdminError(res) ? res.error.code : undefined,
+      error: isAdminError(res) ? formatAdminError(res.error) : 'request_failed',
+      ...(details ? { details } : {}),
+    }
+  },
+
+  async applyNotionSync(payload?: {
+    config?: NotionSyncConfig
+    targetUserId?: string
+    updateGraphFile?: boolean
+  }): Promise<{
+    ok: boolean
+    data?: NotionSyncRunResult
+    code?: string
+    error?: string
+    details?: string[]
+  }> {
+    const res = await applyNotionSync(payload)
+    if (isAdminOk(res)) {
+      return { ok: true, data: res.data }
+    }
+    const details =
+      isAdminError(res) && Array.isArray(res.error.details)
+        ? res.error.details.filter((x): x is string => typeof x === 'string')
+        : undefined
+    return {
+      ok: false,
+      code: isAdminError(res) ? res.error.code : undefined,
+      error: isAdminError(res) ? formatAdminError(res.error) : 'request_failed',
+      ...(details ? { details } : {}),
     }
   },
 }
