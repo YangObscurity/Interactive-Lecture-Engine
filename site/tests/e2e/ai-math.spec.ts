@@ -19,9 +19,10 @@ const MATH_ANSWER = [
 ].join('\n')
 
 async function mockMathCompanion(page: Page, answer = MATH_ANSWER): Promise<void> {
+  // Math rendering needs only the deliberately entered query, not shared context or uploads.
   await page.route(
     (u) => u.pathname === '/api/health',
-    (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' } }) }),
+    (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' }, aiContentSharing: false, aiFileUpload: false, aiUploadMaxBytes: 20 * 1024 * 1024 }) }),
   )
   await page.route(
     (u) => u.pathname === '/api/ai/chat',

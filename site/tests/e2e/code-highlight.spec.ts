@@ -27,7 +27,8 @@ const CODE_ANSWER = [
 
 async function mockCompanion(page: Page): Promise<void> {
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
-  await page.route((u) => u.pathname === '/api/health', (r) => r.fulfill(json({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' } })))
+  // Code rendering needs only the deliberately entered query, not shared context or uploads.
+  await page.route((u) => u.pathname === '/api/health', (r) => r.fulfill(json({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' }, aiContentSharing: false, aiFileUpload: false, aiUploadMaxBytes: 20 * 1024 * 1024 })))
   await page.route(
     (u) => u.pathname === '/api/ai/chat',
     (r) =>

@@ -84,7 +84,7 @@ function fallbackRecord(rt: AiRuntime): AiCallRecord {
 
 /**
  * `POST /api/ai/upload`. The multipart body is buffered in memory (`c.req.formData()`): it is
- * bounded by `AI_UPLOAD_MAX_BYTES` (default 20 MB) and by a fixed limit of one concurrent upload
+ * bounded by `AI_UPLOAD_MAX_BYTES` (default 20 MiB) plus a 16 KiB multipart envelope, and one concurrent upload
  * per user, which keeps the worst case at one buffer per active user. The file is not streamed
  * to Dify, because the magic-byte check needs the leading bytes before anything is forwarded.
  */
@@ -98,6 +98,10 @@ export function createUploadHandler(config: AppConfig, rt: AiRuntime) {
 
     if (config.aiProvider === 'openai') {
       return c.json({ error: 'upload_unsupported_for_provider' }, 501)
+    }
+
+    if (config.aiShareSiteContent !== true) {
+      return c.json({ error: 'ai_content_sharing_disabled' }, 403)
     }
 
     const userId = getRequestUserId(c)
@@ -160,7 +164,8 @@ export function createUploadHandler(config: AppConfig, rt: AiRuntime) {
             Authorization: `Bearer ${config.difyApiKey ?? ''}`,
           },
           body: outgoingFormData,
-          signal: AbortSignal.timeout(config.aiUpstreamTimeoutMs),
+          signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(config.aiUpstreamTimeoutMs)]),
+          redirect: 'error',
         })
       } catch {
         rt.recorder.record(false, 502)
@@ -168,6 +173,7 @@ export function createUploadHandler(config: AppConfig, rt: AiRuntime) {
       }
 
       if (!upstreamRes.ok) {
+        void upstreamRes.body?.cancel().catch(() => {})
         rt.recorder.record(false, 502)
         return c.json({ error: 'ai_upstream_error' }, 502)
       }
@@ -179,7 +185,11 @@ export function createUploadHandler(config: AppConfig, rt: AiRuntime) {
       }
 
       const id = typeof data['id'] === 'string' ? data['id'] : ''
-      if (id !== '') rt.files.add(userId, id)
+      if (!id.trim()) {
+        rt.recorder.record(false, 502)
+        return c.json({ error: 'ai_upstream_error' }, 502)
+      }
+      rt.files.add(userId, id)
       rt.recorder.record(true)
 
       const result = {

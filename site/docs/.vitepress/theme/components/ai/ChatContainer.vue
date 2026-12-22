@@ -23,6 +23,8 @@ const props = withDefaults(
     isStreaming?: boolean
     disabled?: boolean
     canUpload?: boolean
+    contentSharing?: boolean
+    directSharing?: boolean
     statusState?:
       | 'checking'
       | 'ok'
@@ -45,6 +47,8 @@ const props = withDefaults(
     isStreaming: false,
     disabled: false,
     canUpload: false,
+    contentSharing: false,
+    directSharing: false,
     statusState: 'checking',
     sourceLabel: ''
   }
@@ -58,6 +62,7 @@ const emit = defineEmits<{
   (e: 'retry'): void
   (e: 'uploadPptx', file: File): void
   (e: 'clearSelection'): void
+  (e: 'contentSharingChange', allow: boolean): void
 }>()
 
 // 复制状态与定时器
@@ -130,7 +135,8 @@ const stateTone = computed(() => {
   return 'off'
 })
 
-const quickReason = computed(() => (backendOff.value ? t('ai.quickOffReason', { state: stateText.value }) : ''))
+const quickReason = computed(() => backendOff.value ? t('ai.quickOffReason', { state: stateText.value })
+  : props.contentSharing ? '' : t('ai.errContentSharingDisabled'))
 
 // 空白态辅助问候语 (真实反映在线/BYOK/离线状态)
 const emptyGreetingText = computed(() => {
@@ -437,6 +443,16 @@ onUnmounted(() => {
     </div>
 
     <!-- 3. 输入控制区 (Input Bar) -->
+    <p class="chat-quick-reason" data-ai-content-sharing>
+      {{ contentSharing ? t('ai.contentSharingOn') : t('ai.contentSharingOff') }}
+      <label v-if="directSharing">
+        <input type="checkbox" :checked="contentSharing" :disabled="isStreaming"
+          data-ai-content-sharing-toggle
+          @change="emit('contentSharingChange', ($event.target as HTMLInputElement).checked)" />
+        {{ t('ai.contentSharingDirectEnable') }}
+      </label>
+      <span v-else-if="!contentSharing">{{ t('ai.contentSharingProxyEnable') }}</span>
+    </p>
     <p v-if="quickReason" class="chat-quick-reason" data-ai-quick-reason>{{ quickReason }}</p>
     <ChatInput
       :lecture-id="lectureId"

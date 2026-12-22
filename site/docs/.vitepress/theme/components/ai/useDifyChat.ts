@@ -31,6 +31,7 @@ import {
   type OpenAiHistoryTurn,
   type OpenAiToolCall,
 } from './byokClient'
+import { hasByokContentSharing, proxyContentSharing, proxyPrivacyReady } from './contentSharing'
 import { companionRuntime, type CompanionAdapter } from './companionRuntime'
 import { createSseParser, type ParsedSseEvent } from './sseParser'
 import type { ChatToolCall } from './types'
@@ -95,6 +96,7 @@ export interface UseDifyChatOptions {
   adapter?: CompanionAdapter
   initialConversationId?: string
   defaultInputs?: DifyChatInputs
+  canShareSiteContent?: () => boolean
   fallbackToMock?: boolean
   timeoutMs?: number
   onMessage?: (message: ChatMessage) => void
@@ -107,7 +109,14 @@ export interface UseDifyChatOptions {
   onProxyOk?: () => void
 }
 
+export interface DifyFileRef {
+  type: 'document'
+  transfer_method: 'local_file'
+  upload_file_id: string
+}
+
 export interface SendChatMessageOptions {
+  files?: DifyFileRef[]
   actionId?: string
   displayLabel?: string
   lang?: LangCode
@@ -224,6 +233,8 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
       const lastMsg = messages.value[messages.value.length - 1]
       if (lastMsg && lastMsg.role === 'assistant' && lastMsg.isStreaming) {
         lastMsg.isStreaming = false
+        lastMsg.isIncomplete = true
+        lastMsg.isError = true
       }
     }
   }
@@ -318,7 +329,6 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
     stepText: string
     finishReason: string
     toolAcc: ReturnType<typeof createOpenAiToolCallAccumulator>
-    deferFinalizeOnDone?: boolean
     prependParagraphBreak?: boolean
   }
 
@@ -380,6 +390,13 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
       return
     }
 
+    if (ev.type === 'replace') {
+      if (ev.conversationId) conversationId.value = ev.conversationId
+      assistantMsg.content = sanitizeTemplatePlaceholders(ev.text, inputs)
+      options.onMessage?.(assistantMsg)
+      return
+    }
+
     if (ev.type === 'delta') {
       if (ev.conversationId) conversationId.value = ev.conversationId
       const clean = sanitizeTemplatePlaceholders(ev.text, inputs)
@@ -404,11 +421,8 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
           totalTokens: ev.usage.total_tokens ?? usage.value.totalTokens,
         }
       }
-      if (!stepState?.deferFinalizeOnDone) {
-        assistantMsg.isStreaming = false
-        isStreaming.value = false
-        options.onFinish?.(assistantMsg, usage.value)
-      }
+      // Finalize only after the entire read is verified and cancellation is checked. A later
+      // workflow_finished/error frame can invalidate this message-level completion candidate.
       return
     }
 
@@ -435,6 +449,7 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
         usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
       }
       resetTimeout?.()
+      if (signal.aborted) return { completedCleanly: false, sawError: false }
       const choice = json.choices?.[0]
       const msgText = choice?.message?.content
       if (typeof msgText === 'string' && msgText.length > 0) {
@@ -459,37 +474,47 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
       return { completedCleanly: true, sawError: false }
     }
 
-    const parser = createSseParser()
+    const agentFinalMessageIsSnapshot = !stepState &&
+      response.headers?.get?.('x-lecture-dify-final-message') === 'snapshot'
+    const parser = createSseParser(agentFinalMessageIsSnapshot)
     if (!response.body) {
       const text = await response.text()
       resetTimeout?.()
       for (const ev of [...parser.feed(text), ...parser.flush()]) {
+        if (signal.aborted) break
         applyParsedEvent(ev, assistantMsg, inputs, stepState)
       }
-      return { completedCleanly: parser.sawDone(), sawError: parser.sawError() }
+      return { completedCleanly: !signal.aborted && parser.sawDone(), sawError: parser.sawError() }
     }
 
     const reader = response.body.getReader()
     const decoder = new TextDecoder('utf-8')
+    const cancelRead = (): void => { void reader.cancel().catch(() => {}) }
+    signal.addEventListener('abort', cancelRead, { once: true })
+    if (signal.aborted) cancelRead()
     try {
       while (true) {
         if (signal.aborted) break
         const { done, value } = await reader.read()
-        if (done) break
+        if (done || signal.aborted) break
         resetTimeout?.()
         if (value) {
           const text = decoder.decode(value, { stream: true })
           for (const ev of parser.feed(text)) {
+            if (signal.aborted) break
             applyParsedEvent(ev, assistantMsg, inputs, stepState)
           }
         }
       }
       const tail = decoder.decode()
       for (const ev of [...parser.feed(tail), ...parser.flush()]) {
+        if (signal.aborted) break
         applyParsedEvent(ev, assistantMsg, inputs, stepState)
       }
-      return { completedCleanly: parser.sawDone(), sawError: parser.sawError() }
+      return { completedCleanly: !signal.aborted && parser.sawDone(), sawError: parser.sawError() }
     } finally {
+      signal.removeEventListener('abort', cancelRead)
+      cancelRead()
       reader.releaseLock()
     }
   }
@@ -562,8 +587,13 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
     const reactiveAssistantMsg = messages.value[messages.value.length - 1] ?? liveAssistantMsg
     isStreaming.value = true
 
-    abortController = new AbortController()
-    const signal = abortController.signal
+    const requestController = new AbortController()
+    abortController = requestController
+    const signal = requestController.signal
+    const finishStreaming = (): void => {
+      reactiveAssistantMsg.isStreaming = false
+      if (abortController === requestController) isStreaming.value = false
+    }
     let timeoutHandle: ReturnType<typeof setTimeout> | null = null
     let timedOut = false
     const clearTimer = () => {
@@ -577,22 +607,39 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
       if (timeoutMs > 0) {
         timeoutHandle = setTimeout(() => {
           timedOut = true
-          abortController?.abort()
+          requestController.abort()
         }, timeoutMs)
       }
     }
 
     const byok = readByokConfig()
     const useByok = isByokActive(byok)
+    const sharingAllowed = () => {
+      const current = readByokConfig()
+      if (useByok && (!isByokActive(current) || current.baseUrl !== byok.baseUrl ||
+        current.apiKey !== byok.apiKey || current.model !== byok.model)) return false
+      return options.canShareSiteContent?.() === true ||
+        (options.canShareSiteContent === undefined && (useByok
+          ? hasByokContentSharing(byok) : proxyContentSharing.value))
+    }
+    const shareSiteContent = sharingAllowed()
+    let policyBlocked = false
+    const rejectSharing = () => {
+      policyBlocked = true
+      proxyStatusHandled = true
+      throw new Error(translate(activeLang, 'ai.errContentSharingDisabled'))
+    }
     // true once the proxy status callbacks have seen this failure (HTTP error or fetch failure)
     let proxyStatusHandled = false
 
     const handleCancelled = (): SendMessageOutcome => {
-      reactiveAssistantMsg.isStreaming = false
-      isStreaming.value = false
+      finishStreaming()
+      reactiveAssistantMsg.isIncomplete = true
+      reactiveAssistantMsg.isError = true
       return {
         ok: false,
         isError: true,
+        isIncomplete: true,
         isMock: false,
         conversationId: conversationId.value,
         userMessage: userMsg,
@@ -601,13 +648,12 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
     }
 
     const handleIncomplete = (msg: string): SendMessageOutcome => {
-      reactiveAssistantMsg.isStreaming = false
+      finishStreaming()
       reactiveAssistantMsg.isIncomplete = true
       reactiveAssistantMsg.isError = true
       reactiveAssistantMsg.error = msg
       reactiveAssistantMsg.errorDetail = msg
       error.value = msg
-      isStreaming.value = false
       if (useByok) setByokVerifyState('failed', 'incomplete_stream')
       else options.onUnavailable?.('incomplete_stream')
       options.onError?.(msg)
@@ -658,7 +704,8 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
         } else if (response.status === 413) {
           friendlyMsg = translate(errLang, 'ai.errPayloadTooLarge')
         } else if (response.status === 403) {
-          friendlyMsg = translate(errLang, 'ai.errAnonymousDisabled')
+          friendlyMsg = translate(errLang, errorText.includes('ai_content_sharing_disabled')
+            ? 'ai.errContentSharingDisabled' : 'ai.errAnonymousDisabled')
         } else if (response.status === 401) {
           friendlyMsg = translate(errLang, 'ai.errUnauthorized')
         } else if (response.status === 503) {
@@ -684,6 +731,7 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
 
       if (isDebugMockRequested(options.fallbackToMock) && !useByok) {
         await streamFromMock(visibleUserContent, mergedInputs, reactiveAssistantMsg, signal)
+        if (signal.aborted) return handleCancelled()
         return {
           ok: true,
           isError: false,
@@ -694,8 +742,16 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
         }
       }
 
+      if (!useByok && !proxyPrivacyReady.value && options.canShareSiteContent === undefined) {
+        policyBlocked = true
+        proxyStatusHandled = true
+        throw new Error(translate(activeLang, 'ai.errContentSharingUnavailable'))
+      }
+      if (!shareSiteContent && (actionId || cleanSel || sendOptions?.files?.length)) rejectSharing()
+      if (useByok && sendOptions?.files?.length) rejectSharing()
+
       if (useByok) {
-        const catalog = await fetchReaderTools(fetchImpl, toolsEndpoint, signal)
+        const catalog = shareSiteContent ? await fetchReaderTools(fetchImpl, toolsEndpoint, signal) : { maxSteps: 1, tools: [] }
         if (signal.aborted && !timedOut) return handleCancelled()
 
         const openAiTools = catalog.tools.length > 0 ? toOpenAiTools(catalog.tools) : []
@@ -704,13 +760,15 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
           trimmedQuery,
           mergedInputs,
           priorHistory,
-          { actionId, lang: requestPromptLang },
+          { actionId, lang: requestPromptLang, allowSiteContent: shareSiteContent },
         )
 
         for (let step = 1; step <= maxModelCalls; step++) {
+          if (shareSiteContent && !sharingAllowed()) rejectSharing()
           const req = buildOpenAiChatRequest(byok, trimmedQuery, mergedInputs, priorHistory, {
             actionId,
             lang: requestPromptLang,
+            allowSiteContent: shareSiteContent,
             messagesOverride: loopMessages,
             ...(openAiTools.length > 0 ? { tools: openAiTools } : {}),
           })
@@ -721,7 +779,6 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
             stepText: '',
             finishReason: '',
             toolAcc: createOpenAiToolCallAccumulator(),
-            deferFinalizeOnDone: true,
             prependParagraphBreak: step > 1 && reactiveAssistantMsg.content.trim().length > 0,
           }
           const streamResult = await readSSEStream(
@@ -735,7 +792,7 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
           clearTimer()
 
           if (signal.aborted && !timedOut) return handleCancelled()
-          if (!streamResult.completedCleanly) {
+          if (!streamResult.completedCleanly || streamResult.sawError) {
             return handleIncomplete(translate(lang, 'ai.incompleteBanner'))
           }
 
@@ -764,6 +821,7 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
                 reactiveAssistantMsg.toolCalls[reactiveAssistantMsg.toolCalls.length - 1] ?? entry
               options.onMessage?.(reactiveAssistantMsg)
 
+              if (!sharingAllowed()) rejectSharing()
               const toolRes = await executeReaderToolCall(
                 tc.function.name,
                 tc.function.arguments,
@@ -783,8 +841,7 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
             continue
           }
 
-          reactiveAssistantMsg.isStreaming = false
-          isStreaming.value = false
+          finishStreaming()
           setByokVerifyState('ok', '')
           options.onFinish?.(reactiveAssistantMsg, usage.value)
           return {
@@ -799,16 +856,20 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
         }
       }
 
+      if (shareSiteContent && !sharingAllowed()) rejectSharing()
       const requestPayload = {
-        inputs: mergedInputs,
+        inputs: shareSiteContent ? mergedInputs : {},
         query: trimmedQuery,
         ...(actionId ? { action: actionId } : {}),
         lang: requestPromptLang,
         response_mode: 'streaming',
-        conversation_id: conversationId.value || '',
+        conversation_id: shareSiteContent ? (conversationId.value || '') : '',
+        ...(shareSiteContent && sendOptions?.files?.length ? { files: sendOptions.files } : {}),
       }
       const response = await executeFetch(apiEndpoint, {
         method: 'POST',
+        credentials: 'same-origin',
+        redirect: 'error',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
@@ -821,10 +882,12 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
       clearTimer()
 
       if (signal.aborted && !timedOut) return handleCancelled()
-      if (!streamResult.completedCleanly || reactiveAssistantMsg.isStreaming) {
+      if (!streamResult.completedCleanly || streamResult.sawError) {
         return handleIncomplete(translate(lang, 'ai.incompleteBanner'))
       }
 
+      finishStreaming()
+      options.onFinish?.(reactiveAssistantMsg, usage.value)
       options.onProxyOk?.()
       return {
         ok: true,
@@ -849,9 +912,8 @@ export function useDifyChat(options: UseDifyChatOptions = {}): UseDifyChatReturn
       reactiveAssistantMsg.isError = true
       reactiveAssistantMsg.error = detail
       reactiveAssistantMsg.errorDetail = detail
-      reactiveAssistantMsg.isStreaming = false
-      isStreaming.value = false
-      if (useByok) setByokVerifyState('failed', detail)
+      finishStreaming()
+      if (useByok && !policyBlocked) setByokVerifyState('failed', detail)
       else if (!proxyStatusHandled) options.onUnavailable?.(detail) // SSE `error` frame after the stream started
       options.onError?.(detail)
       return {

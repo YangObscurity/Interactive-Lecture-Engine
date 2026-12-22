@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { EventEmitter } from 'node:events'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadAiContract } from '../../docs/.vitepress/prompts/loadContract.mts'
 import {
   CONTRACT_INVALID_MESSAGE_ZH,
@@ -27,6 +27,7 @@ beforeAll(() => {
   restoreGroups = useSyntheticGroups(['G01', 'G06'])
 })
 afterAll(() => restoreGroups?.())
+beforeEach(() => vi.stubEnv('AI_SHARE_SITE_CONTENT', 'true')) // These model-contract fixtures explicitly share synthetic context.
 
 const tempRoots: string[] = []
 const servers: http.Server[] = []
@@ -91,6 +92,7 @@ function invokeHandler(
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   while (servers.length > 0) {
     const srv = servers.pop()!
     await new Promise<void>((r) => srv.close(() => r()))

@@ -187,7 +187,6 @@ export function loadConfig(
     } else {
       raw = undefined
     }
-
     if (spec.name === 'CONTENT_DIR' && raw === undefined) {
       raw = env.LECTURE_CONTENT_DIR ?? dotenv.LECTURE_CONTENT_DIR
     }
@@ -353,8 +352,10 @@ export function loadConfig(
     allowNonLoopback,
     logLevel: resolved.get('LOG_LEVEL') as LogLevel,
     aiProvider,
+    aiShareSiteContent: resolved.get('AI_SHARE_SITE_CONTENT') === true,
     difyApiBase: (resolved.get('DIFY_API_BASE') as string | undefined) ?? 'https://api.dify.ai/v1',
     difyApiKey: (resolved.get('DIFY_API_KEY') as string | null) ?? null,
+    difyFinalMessageMode: (resolved.get('DIFY_FINAL_MESSAGE_MODE') as AppConfig['difyFinalMessageMode']) ?? 'auto',
     openaiApiBase: (resolved.get('OPENAI_API_BASE') as string | undefined) ?? 'https://api.openai.com/v1',
     openaiApiKey: (resolved.get('OPENAI_API_KEY') as string | null) ?? null,
     openaiModel: (resolved.get('OPENAI_MODEL') as string | undefined) ?? 'gpt-4o-mini',

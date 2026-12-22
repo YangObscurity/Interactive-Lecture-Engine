@@ -84,8 +84,11 @@ export interface AppConfig {
   allowNonLoopback: boolean
   logLevel: LogLevel
   aiProvider: AiProvider
+  /** Explicit permission to send site context, history, files and tool results to AI services. */
+  aiShareSiteContent?: boolean
   difyApiBase: string
   difyApiKey: string | null
+  difyFinalMessageMode?: 'auto' | 'snapshot' | 'delta'
   openaiApiBase: string
   openaiApiKey: string | null
   openaiModel: string
@@ -782,6 +785,18 @@ export const CONFIG_SCHEMA: readonly SettingSpec[] = [
     validator: makeEnumValidator(['off', 'dify', 'openai']),
   },
   {
+    name: 'AI_SHARE_SITE_CONTENT',
+    configKey: 'aiShareSiteContent',
+    group: 'ai',
+    type: 'boolean',
+    default: false,
+    required: false,
+    secret: false,
+    description: 'Explicitly allow site prompts, lecture context, conversation history, files and reading/MCP tool results to reach the configured AI service. Default false sends only the current query in a new conversation.',
+    example: 'false',
+    validator: validateBoolean,
+  },
+  {
     name: 'DIFY_API_BASE',
     configKey: 'difyApiBase',
     group: 'ai',
@@ -803,6 +818,19 @@ export const CONFIG_SCHEMA: readonly SettingSpec[] = [
     description: 'Dify 应用 API Key（AI_PROVIDER=dify 时必填）',
     example: 'app-xxxxxxxxxxxxxxxxxxxxxxxx',
     validator: validateNonEmptyString,
+  },
+  {
+    name: 'DIFY_FINAL_MESSAGE_MODE',
+    configKey: 'difyFinalMessageMode',
+    group: 'ai',
+    type: 'enum',
+    values: ['auto', 'snapshot', 'delta'],
+    default: 'auto',
+    required: false,
+    secret: false,
+    description: 'Dify message 事件语义（auto 从 /info 识别 Agent；snapshot 表示结尾 message 是全文；delta 保留增量）',
+    example: 'auto',
+    validator: makeEnumValidator(['auto', 'snapshot', 'delta']),
   },
   {
     name: 'OPENAI_API_BASE',

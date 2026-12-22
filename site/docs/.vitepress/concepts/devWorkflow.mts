@@ -823,6 +823,10 @@ export async function buildDevHoverPayload(content: ContentPaths): Promise<Conce
   return { v: 1, tier: 'dev', items }
 }
 
+function permitsAiContentSharing(): boolean {
+  return ['true', '1', 'yes', 'on'].includes((process.env.AI_SHARE_SITE_CONTENT ?? '').trim().toLowerCase())
+}
+
 async function callOpenAiEndpoint(
   cfg: ByokModelSettings,
   req: ContractModelRequest,
@@ -831,6 +835,7 @@ async function callOpenAiEndpoint(
   const url = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`
 
   const send = async (withResponseFormat: boolean) => {
+    if (!permitsAiContentSharing()) throw new Error('Site content sharing requires AI_SHARE_SITE_CONTENT=true in the dev-server environment')
     const body: Record<string, unknown> = {
       model: cfg.model,
       messages: req.messages,
@@ -841,6 +846,7 @@ async function callOpenAiEndpoint(
     }
     return fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${cfg.apiKey}`,
@@ -1062,6 +1068,17 @@ export async function generateOrSaveConceptDraft(
   }
 
   const selectedText = (input.selectedText ?? '').trim()
+  if (input.draftPayload === undefined && !permitsAiContentSharing()) {
+    return {
+      ok: false,
+      errorCode: 'MODEL_ERROR',
+      message: lang === 'en'
+        ? 'Content sharing is off. Set AI_SHARE_SITE_CONTENT=true in the dev-server environment for the selected AI service.'
+        : '内容共享已关闭。请确认所选 AI 服务，并在开发服务器环境中设置 AI_SHARE_SITE_CONTENT=true。',
+      errors: ['ai_content_sharing_disabled'],
+      contractVersion: contract.version,
+    }
+  }
   if (!selectedText && !input.draftPayload) {
     return {
       ok: false,

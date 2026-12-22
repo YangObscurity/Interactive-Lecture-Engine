@@ -37,6 +37,7 @@ function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     notionApiVersion: '2022-06-28',
     allowNonLoopback: false,
     logLevel: 'info',
+    aiShareSiteContent: true, // This suite exercises explicitly enabled context/tool features.
     aiProvider: 'off',
     difyApiBase: 'https://api.dify.ai/v1',
     difyApiKey: null,
@@ -83,6 +84,10 @@ describe('AI Companion & Proxy Integration Tests (M4b)', () => {
 
   let lastUpstreamHeaders: Record<string, string | string[] | undefined> = {}
   let lastUpstreamBody: unknown = null
+  let infoMode = 'chat'
+  let infoCalls = 0
+  let infoRedirects = 0
+  let infoRequest: { method?: string; cookie?: string; body: string } | undefined
   let mockBehavior: 'dify_chat' | 'dify_upload' | 'openai_chat' | 'error_500' | 'hang' = 'dify_chat'
 
   beforeAll(async () => {
@@ -92,6 +97,27 @@ describe('AI Companion & Proxy Integration Tests (M4b)', () => {
     // Start local mock upstream server
     await new Promise<void>((resolve) => {
       mockServer = createServer(async (req, res) => {
+        if (req.url === '/unexpected-info-target') {
+          infoRedirects += 1
+          res.writeHead(500).end()
+          return
+        }
+        if (req.url === '/info') {
+          const chunks: Buffer[] = []
+          for await (const chunk of req) chunks.push(chunk as Buffer)
+          infoCalls += 1
+          infoRequest = { method: req.method, cookie: req.headers.cookie, body: Buffer.concat(chunks).toString('utf8') }
+          if (infoMode === 'redirect') {
+            res.writeHead(307, { Location: '/unexpected-info-target' }).end()
+          } else if (infoMode === 'oversized') {
+            res.writeHead(200, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ mode: 'agent', description: 'x'.repeat(17000) }))
+          } else if (infoMode !== 'hang') {
+            res.writeHead(200, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ mode: infoMode }))
+          }
+          return
+        }
         lastUpstreamHeaders = req.headers
 
         if (mockBehavior === 'error_500') {
@@ -325,6 +351,60 @@ describe('AI Companion & Proxy Integration Tests (M4b)', () => {
       expect((lastUpstreamBody as Record<string, unknown>)['conversation_id']).toBe('')
     })
 
+    const conversation = (app: ReturnType<typeof createApp>) =>
+      app.request('/api/ai/chat', {
+        method: 'POST',
+        headers: { ...aliceHeaders, Cookie: 'private-client-cookie=sentinel' },
+        body: JSON.stringify({ query: 'private question', inputs: { selection: 'private passage' } }),
+      })
+
+    it('marks modern Agent responses and deduplicates concurrent metadata lookups', async () => {
+      mockBehavior = 'dify_chat'
+      infoMode = 'agent'
+      const before = infoCalls
+      const app = createApp(makeTestConfig({ aiProvider: 'dify', difyApiBase: mockBaseUrl, difyApiKey: DIFY_SECRET_SENTINEL }), db)
+      const responses = await Promise.all([conversation(app), conversation(app)])
+      for (const res of responses) {
+        expect(res.headers.get('X-Lecture-Dify-Final-Message')).toBe('snapshot')
+        await res.text()
+      }
+      expect(infoCalls).toBe(before + 1)
+      expect(infoRequest).toEqual({ method: 'GET', cookie: undefined, body: '' })
+
+      const cached = await conversation(app)
+      expect(cached.headers.get('X-Lecture-Dify-Final-Message')).toBe('snapshot')
+      await cached.text()
+      expect(infoCalls).toBe(before + 1)
+    })
+
+    it.each(['agent-chat', 'advanced-chat', 'redirect', 'oversized', 'hang'])(
+      'keeps the normal stream when /info is %s',
+      async (mode) => {
+        mockBehavior = 'dify_chat'
+        infoMode = mode
+        const before = infoRedirects
+        const app = createApp(makeTestConfig({ aiProvider: 'dify', difyApiBase: mockBaseUrl, difyApiKey: DIFY_SECRET_SENTINEL }), db)
+        const res = await conversation(app)
+        expect(res.status).toBe(200)
+        expect(res.headers.get('X-Lecture-Dify-Final-Message')).toBeNull()
+        expect(await res.text()).toContain('Hello from Dify!')
+        expect(infoRedirects).toBe(before)
+      },
+    )
+
+    it.each(['snapshot', 'delta'] as const)('uses explicit %s without a metadata lookup', async (difyFinalMessageMode) => {
+      mockBehavior = 'dify_chat'
+      infoMode = 'agent'
+      const before = infoCalls
+      const app = createApp(makeTestConfig({
+        aiProvider: 'dify', difyApiBase: mockBaseUrl, difyApiKey: DIFY_SECRET_SENTINEL, difyFinalMessageMode,
+      }), db)
+      const res = await conversation(app)
+      expect(res.headers.get('X-Lecture-Dify-Final-Message')).toBe(difyFinalMessageMode === 'snapshot' ? 'snapshot' : null)
+      await res.text()
+      expect(infoCalls).toBe(before)
+    })
+
     it('rejects invalid chat queries with 400 invalid_request', async () => {
       const res1 = await difyApp.request('/api/ai/chat', {
         method: 'POST',
@@ -536,6 +616,7 @@ describe('AI Companion & Proxy Integration Tests (M4b)', () => {
       expect(res.status).toBe(200)
       expect(res.headers.get('content-type')).toContain('text/event-stream')
 
+      expect(res.headers.get('X-Lecture-Dify-Final-Message')).toBeNull()
       // Verify Authorization was sent to upstream
       expect(lastUpstreamHeaders['authorization']).toBe(`Bearer ${OPENAI_SECRET_SENTINEL}`)
 

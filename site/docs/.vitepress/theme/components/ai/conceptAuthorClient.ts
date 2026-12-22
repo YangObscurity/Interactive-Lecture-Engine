@@ -9,6 +9,8 @@ import type { ConceptDraftPayload } from '../../../concepts/frontmatter.ts'
 import type { OccurrenceCandidate } from '../../../concepts/sourceRewriter.ts'
 import { normalizeConceptName } from '../../../concepts/names.ts'
 import { isByokActive, readByokConfig } from './byokClient'
+import { hasByokContentSharing } from './contentSharing'
+import { translate } from '../../../i18n/index.ts'
 
 export interface DuplicateConceptMatch {
   slug: string
@@ -108,6 +110,7 @@ export async function probeLocalAuthorSession(force = false): Promise<DevAuthorS
           method: 'GET',
           cache: 'no-store',
           credentials: 'same-origin',
+          redirect: 'error',
         })
         if (!res.ok) return { isLocalAuthor: false, csrfToken: '' }
         const json = (await res.json()) as { mode?: string; csrfToken?: string } | null
@@ -131,6 +134,7 @@ async function postDevJson<T>(subpath: string, csrfToken: string, body: Record<s
   const res = await fetch(`${base}${subpath}`, {
     method: 'POST',
     credentials: 'same-origin',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       'x-lecture-dev-token': csrfToken,
@@ -144,7 +148,7 @@ export async function fetchDevConceptsList(): Promise<ConceptListItem[]> {
   if (!import.meta.env.DEV || typeof fetch !== 'function') return []
   try {
     const base = ['/__lecture', '/api'].join('')
-    const res = await fetch(`${base}/concepts`, { cache: 'no-store', credentials: 'same-origin' })
+    const res = await fetch(`${base}/concepts`, { cache: 'no-store', credentials: 'same-origin', redirect: 'error' })
     if (!res.ok) return []
     const json = (await res.json()) as { ok?: boolean; items?: ConceptListItem[] }
     return Array.isArray(json.items) ? json.items : []
@@ -181,6 +185,9 @@ export async function generateConceptDraftInDev(opts: {
   const byok = readByokConfig()
   const useBrowserByok = isByokActive(byok)
   const pLang = normalizePromptLang(opts.lang)
+  const sharingError = () => translate(pLang === 'en' ? 'en' : 'zh-CN', 'ai.errContentSharingDisabled')
+  const sharingAllowed = () => hasByokContentSharing(byok) && hasByokContentSharing(readByokConfig())
+  if (useBrowserByok && !sharingAllowed()) return { ok: false, message: sharingError() }
 
   // When browser BYOK is configured, execute the shared generic contract runner in browser
   // against the context read by dev middleware from disk, then persist only validated drafts!
@@ -289,9 +296,13 @@ export async function generateConceptDraftInDev(opts: {
       invokeModel: async (req) => {
         const base = byok.baseUrl.replace(/\/+$/, '')
         const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`
-        const sendReq = async (withFormat: boolean) =>
-          fetch(url, {
+        const sendReq = async (withFormat: boolean) => {
+          if (!sharingAllowed()) throw new Error(sharingError())
+          return fetch(url, {
             method: 'POST',
+            credentials: 'omit',
+            redirect: 'error',
+            referrerPolicy: 'no-referrer',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${byok.apiKey}`,
@@ -303,6 +314,7 @@ export async function generateConceptDraftInDev(opts: {
               ...(withFormat ? { response_format: req.responseFormat } : {}),
             }),
           })
+        }
         let res = await sendReq(true)
         if (res.status === 400) {
           const txt = await res.text().catch(() => '')

@@ -32,6 +32,7 @@ function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     notionApiVersion: '2022-06-28',
     allowNonLoopback: false,
     logLevel: 'info',
+    aiShareSiteContent: true, // This suite exercises explicitly enabled context/tool features.
     aiProvider: 'dify',
     difyApiBase: 'http://127.0.0.1:1',
     difyApiKey: 'dify-key',
@@ -70,7 +71,7 @@ function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   }
 }
 
-type Behavior = 'ok' | 'midfail' | 'late_second' | 'hold' | 'hang' | 'upload'
+type Behavior = 'ok' | 'midfail' | 'late_second' | 'hold' | 'hang' | 'upload' | 'truncated' | 'redirect' | 'incomplete_terminal' | 'finished_open' | 'workflow' | 'workflow_failed'
 
 describe('AI limits, input whitelist, SSE failure semantics (WP-B1)', () => {
   let db: Db
@@ -78,6 +79,7 @@ describe('AI limits, input whitelist, SSE failure semantics (WP-B1)', () => {
   let base = ''
   let behavior: Behavior = 'ok'
   let lastBody: Record<string, unknown> | null = null
+  let redirectedRequests = 0
   const held: ServerResponse[] = []
 
   beforeAll(async () => {
@@ -88,6 +90,10 @@ describe('AI limits, input whitelist, SSE failure semantics (WP-B1)', () => {
         const chunks: Buffer[] = []
         req.on('data', (c: Buffer) => chunks.push(c))
         req.on('end', () => {
+          if (req.url === '/info') {
+            res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"mode":"chat"}')
+            return
+          }
           if (req.url?.includes('/files/upload')) {
             res.writeHead(201, { 'Content-Type': 'application/json' })
             res.end(JSON.stringify({ id: 'file_1', name: 'a.pdf', size: 4, extension: 'pdf', mime_type: 'application/pdf', created_at: 1 }))
@@ -99,6 +105,30 @@ describe('AI limits, input whitelist, SSE failure semantics (WP-B1)', () => {
             lastBody = null
           }
           if (behavior === 'hang') return
+          if (req.url === '/unexpected-provider') {
+            redirectedRequests += 1
+            res.writeHead(500).end()
+            return
+          }
+          if (behavior === 'redirect') {
+            res.writeHead(307, { Location: '/unexpected-provider' }).end()
+            return
+          }
+          if (req.url?.includes('/chat/completions')) {
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+            res.write('data: {"id":"cmpl-1","choices":[{"index":0,"delta":{"content":"partial"}}]}\n\n')
+            if (behavior === 'hold') {
+              held.push(res)
+            } else if (behavior === 'midfail') {
+              setTimeout(() => res.destroy(), 50)
+            } else if (behavior === 'truncated') {
+              res.end()
+            } else {
+              res.end('data: {"id":"cmpl-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n' +
+                'data: [DONE]\n\n')
+            }
+            return
+          }
           res.writeHead(200, { 'Content-Type': 'text/event-stream' })
           const frame = (answer: string) =>
             `data: {"event":"agent_message","conversation_id":"c1","answer":"${answer}"}\n\n`
@@ -114,6 +144,20 @@ describe('AI limits, input whitelist, SSE failure semantics (WP-B1)', () => {
           } else if (behavior === 'hold') {
             held.push(res)
             res.write(frame('held'))
+          } else if (behavior === 'truncated') {
+            res.end(frame('partial'))
+          } else if (behavior === 'incomplete_terminal') {
+            res.end(frame('partial') + 'data: {"event":"message_end"}\r\n')
+          } else if (behavior === 'finished_open') {
+            held.push(res)
+            res.write(frame('complete') + 'data: {"event":"message_end"}\r\n')
+            setTimeout(() => res.write('\r\n'), 30)
+          } else if (behavior === 'workflow' || behavior === 'workflow_failed') {
+            const workflowStatus = behavior === 'workflow' ? 'succeeded' : 'failed'
+            held.push(res)
+            res.write('data: {"event":"workflow_started"}\n\n' + frame('workflow answer'))
+            res.write('data: {"event":"message_end"}\n\n')
+            setTimeout(() => res.write(`data: {"event":"workflow_finished","data":{"status":"${workflowStatus}"}}\n\n`), 40)
           }
         })
       })
@@ -135,11 +179,12 @@ describe('AI limits, input whitelist, SSE failure semantics (WP-B1)', () => {
     await db.close()
   })
 
-  const post = (app: ReturnType<typeof createApp>, user: string, body: unknown) =>
+  const post = (app: ReturnType<typeof createApp>, user: string, body: unknown, signal?: AbortSignal) =>
     app.request('/api/ai/chat', {
       method: 'POST',
       headers: { 'Remote-User': user, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal,
     })
 
   it('returns 429 with Retry-After per user and does not share buckets between users', async () => {
@@ -328,6 +373,78 @@ describe('AI limits, input whitelist, SSE failure semantics (WP-B1)', () => {
     const r = await post(app, 'alice', { query: 'q' })
     const text = await r.text()
     expect(text.match(/event: error/g)).toHaveLength(1)
+  })
+
+  it.each(['dify', 'openai'] as const)('reports a clean but incomplete upstream EOF for %s', async (aiProvider) => {
+    behavior = 'truncated'
+    const app = createApp(makeConfig({ aiProvider, difyApiBase: base, openaiApiBase: base }), db)
+    const r = await post(app, 'alice', { query: 'q' })
+    expect(r.status).toBe(200)
+    const text = await r.text()
+    expect(text).toContain('partial')
+    expect(text.match(/event: error/g)).toHaveLength(1)
+    expect(text).not.toContain('message_end')
+    const health = await app.request('/api/health')
+    expect(((await health.json()) as { checks: { ai: string } }).checks.ai).toBe('degraded')
+  })
+
+  it('does not forward an incomplete Dify message_end even if its JSON line is valid', async () => {
+    behavior = 'incomplete_terminal'
+    const app = createApp(makeConfig({ difyApiBase: base }), db)
+    const res = await post(app, 'alice', { query: 'q' })
+    const text = await res.text()
+    expect(text).toContain('partial')
+    expect(text).not.toContain('message_end')
+    expect(text.match(/event: error/g)).toHaveLength(1)
+  })
+
+  it('closes a Dify stream after a complete terminal frame while the origin remains open', async () => {
+    behavior = 'finished_open'
+    const app = createApp(makeConfig({ difyApiBase: base, aiStreamMaxMs: 450, aiMaxConcurrent: 1 }), db)
+    const first = await post(app, 'alice', { query: 'q' })
+    const text = await first.text()
+    expect(text).toContain('message_end')
+    expect(text).not.toContain('event: error')
+    behavior = 'ok'
+    const next = await post(app, 'alice', { query: 'q' })
+    expect(next.status).toBe(200)
+    expect(await next.text()).toContain('message_end')
+  })
+
+  it.each(['workflow', 'workflow_failed'] as const)('preserves the later Chatflow terminal for %s', async (workflowBehavior) => {
+    behavior = workflowBehavior
+    const app = createApp(makeConfig({ difyApiBase: base, aiStreamMaxMs: 450 }), db)
+    const res = await post(app, 'alice', { query: 'q' })
+    const text = await res.text()
+    expect(text).toMatch(/message_end[\s\S]*workflow_finished/)
+    expect(text).not.toContain('event: error')
+    const health = await app.request('/api/health')
+    const checks = (await health.json()) as { checks: { ai: string } }
+    expect(checks.checks.ai).toBe(workflowBehavior === 'workflow' ? 'ok' : 'degraded')
+  })
+
+  it.each(['dify', 'openai'] as const)('releases the %s slot on request abort without a pending client read', async (aiProvider) => {
+    behavior = 'hold'
+    const app = createApp(makeConfig({ aiProvider, difyApiBase: base, openaiApiBase: base, aiMaxConcurrent: 1 }), db)
+    const ctrl = new AbortController()
+    const first = await post(app, 'alice', { query: 'q' }, ctrl.signal)
+    expect(first.status).toBe(200)
+    ctrl.abort()
+    behavior = 'ok'
+    const second = await post(app, 'alice', { query: 'q' })
+    expect(second.status).toBe(200)
+    expect(await second.text()).toContain('message_end')
+    expect(await first.text()).not.toContain('event: error')
+  })
+
+  it.each(['dify', 'openai'] as const)('does not follow %s provider redirects when forwarding prompts', async (aiProvider) => {
+    behavior = 'redirect'
+    const before = redirectedRequests
+    const app = createApp(makeConfig({ aiProvider, difyApiBase: base, openaiApiBase: base }), db)
+    const r = await post(app, 'alice', { query: 'q' })
+    expect(r.status).toBe(502)
+    expect(await r.json()).toEqual({ error: 'ai_upstream_error' })
+    expect(redirectedRequests).toBe(before)
   })
 
   it('clears the first-byte timeout when the first byte arrives', async () => {

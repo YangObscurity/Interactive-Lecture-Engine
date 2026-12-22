@@ -102,7 +102,7 @@ test.describe('P6 / WP-F2: reader settings panel & AI companion', () => {
 
   test('Plan B proxy health states, 429/413/403, truncated/error SSE, zero fake DB writes, Chromium XSS sanitizing, retry & flags', async ({ page }) => {
     const dbWrites: Array<{ url: string; method: string }> = []
-    let healthMode: 'off' | 'down' | 'ok' = 'off'
+    let healthMode: 'off' | 'down' | 'ok' | 'upload' = 'off'
     let chatMode: '429' | '413' | '403' | 'sse_err' | 'eof_cut' | 'ok' = '429'
     let dbFail = false
 
@@ -110,11 +110,13 @@ test.describe('P6 / WP-F2: reader settings panel & AI companion', () => {
       (u) => u.pathname === '/api/health',
       async (route) => {
         if (healthMode === 'off') {
-          await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'off', notion: 'off' } }) })
+          await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'off', notion: 'off' }, aiContentSharing: false, aiFileUpload: false, aiUploadMaxBytes: 20 * 1024 * 1024 }) })
         } else if (healthMode === 'down') {
-          await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ ok: false, checks: { db: 'ok', ai: 'degraded', notion: 'off' } }) })
+          await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ ok: false, checks: { db: 'ok', ai: 'degraded', notion: 'off' }, aiContentSharing: false, aiFileUpload: false, aiUploadMaxBytes: 20 * 1024 * 1024 }) })
         } else {
-          await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' } }) })
+          // Only the upload-visibility phase opts in; transport/error cases remain query-only.
+          const allowUpload = healthMode === 'upload'
+          await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' }, aiContentSharing: allowUpload, aiFileUpload: allowUpload, aiUploadMaxBytes: 20 * 1024 * 1024 }) })
         }
       },
     )
@@ -189,10 +191,17 @@ test.describe('P6 / WP-F2: reader settings panel & AI companion', () => {
     await expect(page.locator('[data-ai-source]')).toHaveAttribute('data-ai-status', 'unconfigured')
     await expect(page.locator('[data-ai-source] svg')).toHaveCount(1)
 
+    const refreshHealth = async () => {
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.ai-sidebar-shell.is-open')).toHaveCount(0)
+      const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/health')
+      await page.keyboard.press('Alt+a')
+      await response
+    }
+
     // Switch health to down -> "unavailable"
     healthMode = 'down'
-    await page.keyboard.press('Escape')
-    await page.keyboard.press('Alt+a')
+    await refreshHealth()
     await expect(page.locator('[data-ai-source]')).toHaveAttribute('data-ai-status', 'unavailable')
 
     // Feature flags default off (FE-010 / FE-011)
@@ -205,10 +214,22 @@ test.describe('P6 / WP-F2: reader settings panel & AI companion', () => {
       dbg?.flags.set('aiUpload', true)
     })
     await expect(page.locator('.scope-chips-bar')).toBeVisible()
+    // A debug flag cannot authorize uploads while health is unavailable.
+    await expect(page.locator('input[type="file"][accept=".pptx"]')).toHaveCount(0)
+
+    // Consume a new, explicitly opted-in capability response before expecting upload UI.
+    healthMode = 'upload'
+    await refreshHealth()
+    await expect(page.locator('[data-ai-source]')).toHaveAttribute('data-ai-status', 'ok')
+    await expect(page.locator('[data-ai-content-sharing]')).toContainText('已启用内容共享')
     await expect(page.locator('input[type="file"][accept=".pptx"]')).toBeAttached()
 
     // 429 rate-limit -> badge shows rate-limited countdown + error bubble + zero DB writes
     healthMode = 'ok'
+    await refreshHealth()
+    await expect(page.locator('[data-ai-source]')).toHaveAttribute('data-ai-status', 'ok')
+    await expect(page.locator('[data-ai-content-sharing]')).toContainText('仅向 AI 服务发送本次主动输入的消息')
+    await expect(page.locator('input[type="file"][accept=".pptx"]')).toHaveCount(0)
     await page.locator('.chat-textarea').fill('Hello companion')
     await page.locator('.send-btn').click()
     await expect(page.locator('[data-ai-error-bubble]')).toBeVisible()
@@ -298,7 +319,7 @@ test.describe('P6 / WP-F2: reader settings panel & AI companion', () => {
         auth: req.headers()['authorization'] || '',
       })
       if (url.pathname === '/api/health') {
-        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' } }) })
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' }, aiContentSharing: false, aiFileUpload: false, aiUploadMaxBytes: 20 * 1024 * 1024 }) })
         return
       }
       if (url.pathname.startsWith('/api/db/')) {
@@ -319,6 +340,9 @@ test.describe('P6 / WP-F2: reader settings panel & AI companion', () => {
         await route.fulfill({ status: 200, contentType: 'application/json', body: '{"id":"probe"}' })
         return
       }
+      const body = JSON.parse(post) as { messages: unknown[]; tools?: unknown }
+      expect(body.messages).toEqual([{ role: 'user', content: 'Explain ON vs WHERE' }])
+      expect(body.tools).toBeUndefined()
       await route.fulfill({
         status: 200,
         contentType: 'text/event-stream; charset=utf-8',
@@ -365,13 +389,15 @@ test.describe('P6 / WP-F2: reader settings panel & AI companion', () => {
     expect(storageCheckMem.ls).toBeNull()
     expect(storageCheckMem.ss).toBeNull()
 
-    // Send direct BYOK chat using memory key
+    // Send direct BYOK chat using memory key, without granting content/tool consent.
     await page.keyboard.press('Alt+a')
     await expect(page.locator('[data-ai-source]')).toHaveAttribute('data-ai-status', 'byok-ok')
+    await expect(page.locator('[data-ai-content-sharing-toggle]')).not.toBeChecked()
     await page.locator('.chat-textarea').fill('Explain ON vs WHERE')
     await page.locator('.send-btn').click()
     await expect(page.locator('.assistant-body')).toContainText('BYOK reply ok')
     await expect(page.locator('input[type="file"][accept=".pptx"]')).toHaveCount(0)
+    expect(apiRequestsSeen.some((r) => r.path.startsWith('/api/tools'))).toBe(false)
 
     // Check remember -> persists in localStorage; uncheck remember -> deleted
     await page.keyboard.press('Escape')

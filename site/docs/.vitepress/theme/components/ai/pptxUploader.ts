@@ -2,7 +2,7 @@
  * pptxUploader.ts — 课件导学与考点映射上传处理器
  *
  * 职责：
- *   1. 校验 .pptx (及 .pdf) 课件文档合法性（<= 50MB 尺寸限制与 MIME/扩展名校验）；
+ *   1. 校验 .pptx (及 .pdf) 课件文档合法性（<= 20MB by default 尺寸限制与 MIME/扩展名校验）；
  *   2. 处理向 /api/ai/upload 发起的多部件文件上传，对接 Dify Agent 课件分析沙箱；
  *   3. 解析 AI 返回的课件考点分析文本，结构化提取幻灯片至讲义小节的映射条目 (Slide-to-Lecture Mappings)；
  *   4. 提供复习考点清单格式化工具，对接 Neon PostgreSQL 存储。
@@ -12,9 +12,10 @@
 
 import { API_ENDPOINTS } from '../../../site.config.mts'
 import { currentLang, translate } from '../../../i18n/index.ts'
+import { proxyFileUpload, proxyUploadMaxBytes } from './contentSharing'
 
-/** 允许上传的最大文件尺寸：50MB */
-export const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
+/** 允许上传的最大文件尺寸：20MB by default */
+export const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024
 
 /** 支持的文件扩展名列表 */
 export const SUPPORTED_EXTENSIONS = ['.pptx', '.pdf', '.ppt'] as const
@@ -48,8 +49,10 @@ export interface DifyUploadedFile {
 /** 文件上传请求配置选项 */
 export interface UploadOptions {
   endpoint?: string
+  fetchFn?: typeof fetch
   user?: string
   signal?: AbortSignal
+  /** Coarse milestones only (0 on start, 100 on completion); fetch with redirect: 'error' does not report byte-level upload progress. */
   onProgress?: (progressPercent: number) => void
 }
 
@@ -97,7 +100,7 @@ export function formatFileSize(bytes: number): string {
 
 /**
  * 校验课件文件合法性
- * - 尺寸检查：必须大于 0 且不超过 50MB
+ * - 尺寸检查：必须大于 0 且不超过 20MB by default
  * - 扩展名检查：支持 .pptx, .ppt, .pdf
  * - MIME 检查：在浏览器提供非空 MIME 时核对白名单
  */
@@ -112,11 +115,11 @@ export function validateLectureFile(file: File): FileValidationResult {
     return { valid: false, error: translate(lang, 'ai.uploadEmptyFile') }
   }
 
-  if (file.size > MAX_FILE_SIZE_BYTES) {
+  if (file.size > proxyUploadMaxBytes.value) {
     const size = formatFileSize(file.size)
     return {
       valid: false,
-      error: translate(lang, 'ai.uploadTooLarge', { size }),
+      error: translate(lang, 'ai.uploadTooLarge', { size, limit: formatFileSize(proxyUploadMaxBytes.value) }),
       fileSizeFormatted: size
     }
   }
@@ -174,7 +177,7 @@ function parseDifyFileResponse(data: unknown): DifyUploadedFile | null {
   const mimeType = typeof record.mime_type === 'string' ? record.mime_type : ''
   const createdAt = typeof record.created_at === 'number' ? record.created_at : undefined
 
-  if (!id) {
+  if (!id.trim()) {
     return null
   }
 
@@ -192,136 +195,63 @@ function parseDifyFileResponse(data: unknown): DifyUploadedFile | null {
  * 上传课件文件至后端中转代理接口 (/api/ai/upload)
  * 具备进度监听、取消请求控制与 SSR 安全守卫。
  */
-export function uploadLectureFile(
+export async function uploadLectureFile(
   file: File,
   options: UploadOptions = {}
 ): Promise<UploadResult> {
   const lang = currentLang()
-  // SSR 安全保护
-  if (typeof window === 'undefined' || typeof XMLHttpRequest === 'undefined') {
-    return Promise.resolve({
-      success: false,
-      error: translate(lang, 'ai.uploadNoBrowser')
-    })
+  if (!proxyFileUpload.value) return { success: false, error: translate(lang, 'ai.errContentSharingDisabled') }
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return { success: false, error: translate(lang, 'ai.uploadNoBrowser') }
   }
-
   const validation = validateLectureFile(file)
-  if (!validation.valid) {
-    return Promise.resolve({
-      success: false,
-      error: validation.error || translate(lang, 'ai.uploadInvalid')
-    })
+  if (!validation.valid) return { success: false, error: validation.error || translate(lang, 'ai.uploadInvalid') }
+  if (options.signal?.aborted) return { success: false, error: translate(lang, 'ai.uploadAborted') }
+
+  // The upload route is the selected site's proxy; redirects must never expand its recipient.
+  let endpoint: URL
+  try {
+    endpoint = new URL(options.endpoint || API_ENDPOINTS.aiUpload, window.location.href)
+    if (endpoint.origin !== window.location.origin) throw new Error('cross_origin_upload')
+  } catch {
+    return { success: false, error: translate(lang, 'ai.uploadInvalid') }
   }
-
-  return new Promise<UploadResult>((resolve) => {
-    const xhr = new XMLHttpRequest()
-    const endpoint = options.endpoint || API_ENDPOINTS.aiUpload
+  const controller = new AbortController()
+  let timedOut = false
+  const onAbort = () => controller.abort()
+  options.signal?.addEventListener('abort', onAbort, { once: true })
+  const timer = setTimeout(() => { timedOut = true; controller.abort() }, 120_000)
+  const abortError = () => translate(lang, timedOut ? 'ai.uploadNetError' : 'ai.uploadAborted')
+  try {
     const formData = new FormData()
-
     formData.append('file', file)
-
-    // 监听函数引用以供事后解绑，杜绝内存泄漏
-    let onSignalAbort: (() => void) | null = null
-    let onProgress: ((e: ProgressEvent) => void) | null = null
-    let onLoad: (() => void) | null = null
-    let onError: (() => void) | null = null
-    let onAbort: (() => void) | null = null
-
-    const cleanupListeners = () => {
-      if (options.signal && onSignalAbort) {
-        options.signal.removeEventListener('abort', onSignalAbort)
-      }
-      if (xhr.upload && onProgress) {
-        xhr.upload.removeEventListener('progress', onProgress)
-      }
-      if (onLoad) xhr.removeEventListener('load', onLoad)
-      if (onError) xhr.removeEventListener('error', onError)
-      if (onAbort) xhr.removeEventListener('abort', onAbort)
+    options.onProgress?.(0)
+    if (controller.signal.aborted) return { success: false, error: abortError() }
+    const response = await (options.fetchFn ?? fetch)(endpoint.href, {
+      method: 'POST', credentials: 'same-origin', redirect: 'error',
+      body: formData, signal: controller.signal,
+    })
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {})
+      return { success: false, error: response.status === 403
+        ? translate(lang, 'ai.errContentSharingDisabled')
+        : translate(lang, 'ai.uploadHttpError', { status: response.status }) }
     }
-
-    // 监听外部取消信号
-    if (options.signal) {
-      if (options.signal.aborted) {
-        resolve({ success: false, error: translate(lang, 'ai.uploadAborted') })
-        return
-      }
-      onSignalAbort = () => {
-        cleanupListeners()
-        xhr.abort()
-        resolve({ success: false, error: translate(lang, 'ai.uploadAborted') })
-      }
-      options.signal.addEventListener('abort', onSignalAbort)
+    let raw: unknown
+    try { raw = await response.json() } catch {
+      return { success: false, error: controller.signal.aborted ? abortError() : translate(lang, 'ai.uploadBadJson') }
     }
-
-    // 上传进度监听
-    if (options.onProgress && xhr.upload) {
-      onProgress = (e: ProgressEvent) => {
-        if (e.lengthComputable && e.total > 0) {
-          const percent = Math.round((e.loaded / e.total) * 100)
-          options.onProgress!(Math.min(100, Math.max(0, percent)))
-        }
-      }
-      xhr.upload.addEventListener('progress', onProgress)
-    }
-
-    // 请求完成监听
-    onLoad = () => {
-      cleanupListeners()
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          const rawData: unknown = JSON.parse(xhr.responseText)
-          const parsed = parseDifyFileResponse(rawData)
-          if (parsed) {
-            resolve({ success: true, file: parsed })
-          } else {
-            resolve({
-              success: false,
-              error: translate(lang, 'ai.uploadMissingId')
-            })
-          }
-        } catch {
-          resolve({
-            success: false,
-            error: translate(lang, 'ai.uploadBadJson')
-          })
-        }
-      } else {
-        let errorMsg = translate(lang, 'ai.uploadHttpError', { status: xhr.status })
-        try {
-          const errData: unknown = JSON.parse(xhr.responseText)
-          if (typeof errData === 'object' && errData !== null) {
-            const errRecord = errData as Record<string, unknown>
-            if (typeof errRecord.message === 'string') {
-              errorMsg = errRecord.message
-            } else if (typeof errRecord.error === 'string') {
-              errorMsg = errRecord.error
-            }
-          }
-        } catch {
-          // 保持默认状态码提示
-        }
-        resolve({ success: false, error: errorMsg })
-      }
-    }
-    xhr.addEventListener('load', onLoad)
-
-    // 网络异常监听
-    onError = () => {
-      cleanupListeners()
-      resolve({ success: false, error: translate(lang, 'ai.uploadNetError') })
-    }
-    xhr.addEventListener('error', onError)
-
-    // 超时或中断监听
-    onAbort = () => {
-      cleanupListeners()
-      resolve({ success: false, error: translate(lang, 'ai.uploadAborted') })
-    }
-    xhr.addEventListener('abort', onAbort)
-
-    xhr.open('POST', endpoint, true)
-    xhr.send(formData)
-  })
+    if (controller.signal.aborted) return { success: false, error: abortError() }
+    const parsed = parseDifyFileResponse(raw)
+    if (!parsed) return { success: false, error: translate(lang, 'ai.uploadMissingId') }
+    options.onProgress?.(100)
+    return { success: true, file: parsed }
+  } catch {
+    return { success: false, error: controller.signal.aborted ? abortError() : translate(lang, 'ai.uploadNetError') }
+  } finally {
+    clearTimeout(timer)
+    options.signal?.removeEventListener('abort', onAbort)
+  }
 }
 
 /**
@@ -413,7 +343,7 @@ function normalizeMappingItem(raw: Record<string, unknown>): SlideLectureMapping
   if (!lecturePath && matchedLectureId) {
     const parts = matchedLectureId.split('-')
     if (parts.length === 2) {
-      lecturePath = `/${parts[0].toLowerCase()}/${parts[1].toUpperCase()}`
+      lecturePath = `/${parts[0]!.toLowerCase()}/${parts[1]!.toUpperCase()}`
     }
   }
 
@@ -509,7 +439,7 @@ function tryParseMarkdownTable(content: string): SlideLectureMapping[] {
 
   if (tableRows.length < 3) return []
 
-  const headerCells = tableRows[0]
+  const headerCells = tableRows[0]!
     .split('|')
     .slice(1, -1)
     .map((c) => c.trim().toLowerCase())
@@ -529,29 +459,29 @@ function tryParseMarkdownTable(content: string): SlideLectureMapping[] {
 
   // 跳过表头和分隔线（第二行）
   for (let i = 2; i < tableRows.length; i++) {
-    const row = tableRows[i]
+    const row = tableRows[i]!
     if (/^\|\s*[-:]+\s*\|/.test(row)) continue
 
     const cells = row.split('|').slice(1, -1).map((c) => c.trim())
     if (cells.length < 2) continue
 
-    const slideText = slideIdx !== -1 ? cells[slideIdx] : cells[0]
+    const slideText = (slideIdx !== -1 ? cells[slideIdx] : cells[0]) ?? ''
     const slideMatch = slideText.match(/\d+/)
     const slideNumber = slideMatch ? parseInt(slideMatch[0], 10) : i - 1
 
-    const rawLectureText = lectureIdx !== -1 ? cells[lectureIdx] : ''
+    const rawLectureText = (lectureIdx !== -1 ? cells[lectureIdx] : '') ?? ''
     const lectureIdMatch = rawLectureText.match(/[A-Za-z0-9]+-L\d{2}/i)
     const matchedLectureId = lectureIdMatch ? lectureIdMatch[0].toUpperCase() : ''
 
-    const slideTitle = titleIdx !== -1 ? cells[titleIdx] : translate(lang, 'ai.uploadFallbackTitle', { n: slideNumber })
-    const matchedSection = sectionIdx !== -1 ? cells[sectionIdx] : ''
-    let lecturePath = pathIdx !== -1 ? cells[pathIdx] : ''
-    const keyTakeaway = takeawayIdx !== -1 ? cells[takeawayIdx] : translate(lang, 'ai.uploadDefaultTakeaway')
+    const slideTitle = (titleIdx !== -1 ? cells[titleIdx] : undefined) ?? translate(lang, 'ai.uploadFallbackTitle', { n: slideNumber })
+    const matchedSection = (sectionIdx !== -1 ? cells[sectionIdx] : '') ?? ''
+    let lecturePath = (pathIdx !== -1 ? cells[pathIdx] : '') ?? ''
+    const keyTakeaway = (takeawayIdx !== -1 ? cells[takeawayIdx] : undefined) ?? translate(lang, 'ai.uploadDefaultTakeaway')
 
     if (!lecturePath && matchedLectureId) {
       const parts = matchedLectureId.split('-')
       if (parts.length === 2) {
-        lecturePath = `/${parts[0].toLowerCase()}/${parts[1].toUpperCase()}`
+        lecturePath = `/${parts[0]!.toLowerCase()}/${parts[1]!.toUpperCase()}`
       }
     }
 
@@ -608,10 +538,11 @@ export function parseSlideMappings(aiResponseText: string): SlideLectureMapping[
 
     if (pageMatch && idMatch) {
       const numStr = pageMatch[1] || pageMatch[2]
+      if (!numStr) continue
       const slideNumber = parseInt(numStr, 10)
-      const matchedLectureId = idMatch[1].toUpperCase()
+      const matchedLectureId = idMatch[1]!.toUpperCase()
       const parts = matchedLectureId.split('-')
-      const lecturePath = `/${parts[0].toLowerCase()}/${parts[1].toUpperCase()}`
+      const lecturePath = `/${parts[0]!.toLowerCase()}/${parts[1]!.toUpperCase()}`
 
       fallbackResults.push({
         slideNumber,

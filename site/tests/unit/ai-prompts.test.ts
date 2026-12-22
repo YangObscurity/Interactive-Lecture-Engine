@@ -150,6 +150,7 @@ describe('site-managed AI companion prompts & BYOK parity (WP-F7)', () => {
 
     for (const lang of ['zh', 'en'] as const) {
       const req = buildOpenAiChatRequest(byokCfg, '补充说明差异', inputs, history, {
+        allowSiteContent: true,
         actionId: 'explain',
         lang,
         prompts: SAMPLE_PROMPTS,
@@ -197,12 +198,12 @@ describe('site-managed AI companion prompts & BYOK parity (WP-F7)', () => {
     for (const c of fixture.cases) {
       const actionId = c.action || undefined
       if (c.expect.error) {
-        expect(() => buildOpenAiChatRequest(byokCfg, c.query, c.inputs, c.history, { actionId, lang: c.lang, prompts: checked.value }), c.name).toThrowError(
+        expect(() => buildOpenAiChatRequest(byokCfg, c.query, c.inputs, c.history, { allowSiteContent: true, actionId, lang: c.lang, prompts: checked.value }), c.name).toThrowError(
           expect.objectContaining({ code: c.expect.error }),
         )
         continue
       }
-      const req = buildOpenAiChatRequest(byokCfg, c.query, c.inputs, c.history, { actionId, lang: c.lang, prompts: checked.value })
+      const req = buildOpenAiChatRequest(byokCfg, c.query, c.inputs, c.history, { allowSiteContent: true, actionId, lang: c.lang, prompts: checked.value })
       const sent = JSON.parse(String(req.init.body)) as { messages: unknown }
       expect(sent.messages, c.name).toEqual(c.expect.openai)
       const dify = assembleDifyChatPayload({ prompts: checked.value, lang: c.lang, query: c.query, actionId, inputs: c.inputs })

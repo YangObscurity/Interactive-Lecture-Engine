@@ -26,10 +26,11 @@ import {
 } from './byokClient'
 import { companionRuntime } from './companionRuntime'
 import { useLectureContext } from './useLectureContext'
-import { useDifyChat, type DifyChatInputs } from './useDifyChat'
+import { useDifyChat, type DifyChatInputs, type DifyFileRef } from './useDifyChat'
 import { companionSessionStore, dbMessagesToChatMessages } from './sessionStore'
 import { getAllSessions, type AiSession } from './neonRepository'
-import { uploadAndMapPptx } from './pptxUploader'
+import { uploadLectureFile } from './pptxUploader'
+import { hasByokContentSharing, proxyContentSharing, proxyFileUpload, setByokContentSharing, setProxyContentCapabilities } from './contentSharing'
 import type { SendPayload } from './types'
 
 import ChatContainer from './ChatContainer.vue'
@@ -68,12 +69,22 @@ const activeSessionId = companionSessionStore.activeSessionId
 const byokConfig = ref<ByokConfig>(readByokConfig())
 const byokVerifyStatus = ref<ByokVerifyStatus>(getByokVerifyState().status)
 const proxyHealthState = ref<'checking' | 'ok' | 'unconfigured' | 'unavailable'>('checking')
+const healthPending = ref(true)
 const rateLimitSec = ref<number>(0)
 let rateLimitTimer: ReturnType<typeof setInterval> | null = null
 let pendingReload: Promise<void> | null = null
 let activeTurnEpoch = 0
 let reloadSeq = 0
 let isUnmounted = false
+let healthSequence = 0
+let uploadController: AbortController | null = null
+let pendingActionController: AbortController | null = null
+
+function cancelPendingAction(): void {
+  pendingActionController?.abort()
+  pendingActionController = null
+  aiState.consumePendingAction()
+}
 
 function clearRateLimitTimer(): void {
   if (rateLimitTimer !== null) {
@@ -112,6 +123,9 @@ async function probeHealth(): Promise<void> {
   if (isDebugMockActive()) return
   if (rateLimitSec.value > 0) return
 
+  const sequence = ++healthSequence
+  healthPending.value = true
+  setProxyContentCapabilities(null)
   proxyHealthState.value = 'checking'
   try {
     const res = await fetch(API_ENDPOINTS.health, {
@@ -120,6 +134,7 @@ async function probeHealth(): Promise<void> {
       credentials: 'same-origin',
       redirect: 'manual',
     })
+    if (sequence !== healthSequence || isUnmounted) return
     if (!res.ok) {
       proxyHealthState.value = 'unavailable'
       return
@@ -128,7 +143,12 @@ async function probeHealth(): Promise<void> {
       ok?: boolean
       checks?: { ai?: string }
       aiLastCall?: { ok?: boolean }
+      aiContentSharing?: boolean
+      aiFileUpload?: boolean
+      aiUploadMaxBytes?: number
     } | null
+    if (sequence !== healthSequence || isUnmounted) return
+    setProxyContentCapabilities(json)
     const aiCheck = json?.checks?.ai
     if (aiCheck === 'off') {
       proxyHealthState.value = 'unconfigured'
@@ -140,7 +160,11 @@ async function probeHealth(): Promise<void> {
       proxyHealthState.value = 'unavailable'
     }
   } catch {
+    if (sequence !== healthSequence || isUnmounted) return
+    setProxyContentCapabilities(null)
     proxyHealthState.value = 'unavailable'
+  } finally {
+    if (sequence === healthSequence && !isUnmounted) healthPending.value = false
   }
 }
 
@@ -148,6 +172,11 @@ const useByokTransport = computed<boolean>(() => {
   if (!companionCaps.allowProxy) return true
   return isByokActive(byokConfig.value)
 })
+
+const contentSharing = computed(() => useByokTransport.value
+  ? hasByokContentSharing(byokConfig.value) : proxyContentSharing.value)
+const canUpload = computed(() => companionCaps.allowProxy && !useByokTransport.value && proxyFileUpload.value)
+const changeContentSharing = (allow: boolean) => setByokContentSharing(allow && isByokActive(byokConfig.value), byokConfig.value)
 
 const companionStatus = computed<CompanionConnectionState>(() => {
   if (useByokTransport.value) {
@@ -176,6 +205,10 @@ const sourceLabel = computed<string>(() => {
 })
 
 const refreshByok = () => {
+  cancelPendingAction()
+  ++healthSequence
+  healthPending.value = false
+  setProxyContentCapabilities(null)
   byokConfig.value = readByokConfig()
   byokVerifyStatus.value = getByokVerifyState().status
   if (!useByokTransport.value && aiState.isOpen) {
@@ -204,6 +237,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   isUnmounted = true
+  ++healthSequence
+  cancelPendingAction()
+  uploadController?.abort()
+  setProxyContentCapabilities(null)
   emit('streaming-change', false)
   if (typeof window !== 'undefined') {
     window.removeEventListener(BYOK_CHANGED_EVENT, refreshByok)
@@ -217,12 +254,17 @@ watch(
   () => aiState.isOpen,
   (open) => {
     if (open) {
-      refreshByok()
+      byokConfig.value = readByokConfig()
+      byokVerifyStatus.value = getByokVerifyState().status
       void probeHealth()
     } else {
+      cancelPendingAction()
+      ++healthSequence
+      healthPending.value = false
       isHistoryOpen.value = false
     }
-  }
+  },
+  { flush: 'sync' }
 )
 
 const {
@@ -250,7 +292,7 @@ const {
   },
 })
 
-companionSessionStore.registerAbort(() => stopStreaming())
+companionSessionStore.registerAbort(() => { uploadController?.abort(); stopStreaming() })
 
 watch(
   [isStreaming, isUploading],
@@ -308,10 +350,11 @@ async function resolveDraftCount(): Promise<number> {
   return all.length
 }
 
-const handleSend = async (payload: SendPayload) => {
+const handleSend = async (payload: SendPayload, files?: DifyFileRef[], signal?: AbortSignal) => {
   if (pendingReload) {
     await pendingReload
   }
+  if (isUnmounted || signal?.aborted) return
   activeTurnEpoch += 1
 
   const rawSel = (payload.selectedText || aiState.quotedText || '').trim()
@@ -351,6 +394,7 @@ const handleSend = async (payload: SendPayload) => {
     actionId: payload.actionId,
     displayLabel,
     lang: lang.value,
+    files,
   })
   if (!outcome) return
 
@@ -373,17 +417,23 @@ const handleSend = async (payload: SendPayload) => {
 }
 
 watch(
-  [() => aiState.pendingAction, () => aiState.isOpen, isStreaming],
-  ([pending, open, streaming]) => {
-    // A menu action clicked mid-stream waits here and runs when the stream ends
+  [() => aiState.pendingAction, () => aiState.isOpen, isStreaming, healthPending],
+  ([pending, open, streaming, checkingHealth]) => {
+    // Wait for the current probe to settle; the consumer still rejects denied/unknown policy.
     if (!open || !pending || streaming) return
+    if (!useByokTransport.value && !isDebugMockActive() && checkingHealth) return
     const nextAction = aiState.consumePendingAction()
     if (!nextAction) return
+    pendingActionController?.abort()
+    const controller = new AbortController()
+    pendingActionController = controller
     void handleSend({
       query: '',
       scope: nextAction.selectedText ? 'selection' : aiState.activeScope,
       selectedText: nextAction.selectedText,
       actionId: nextAction.actionId,
+    }, undefined, controller.signal).finally(() => {
+      if (pendingActionController === controller) pendingActionController = null
     })
   },
   { immediate: true }
@@ -414,48 +464,33 @@ const handleRetry = async () => {
 }
 
 const handleStop = () => {
+  uploadController?.abort()
   stopStreaming()
 }
 
 const handleUploadPptx = async (file: File) => {
+  if (isUploading.value || isStreaming.value) return
   activeUploadCount.value += 1
-  const uploadTs = Date.now()
-  const uploadUid = Math.random().toString(36).slice(2, 6)
-  difyMessages.value.push({
-    id: `msg_${uploadTs}_${uploadUid}_u`,
-    role: 'user',
-    content: `[${t('ai.uploadBtn')}] ${file.name}`,
-    createdAt: uploadTs,
-  })
-
-  const botMsgId = `msg_${uploadTs}_${uploadUid}_a`
-  difyMessages.value.push({
-    id: botMsgId,
-    role: 'assistant',
-    content: '...',
-    createdAt: uploadTs,
-    isStreaming: true,
-  })
-
+  const controller = new AbortController()
+  uploadController = controller
   try {
-    const res = await uploadAndMapPptx(file)
-    if (isUnmounted) return
-    const botIdx = difyMessages.value.findIndex((m) => m.id === botMsgId)
-    if (botIdx !== -1 && difyMessages.value[botIdx]) {
-      difyMessages.value[botIdx]!.content = res.formattedMarkdown
-      difyMessages.value[botIdx]!.isStreaming = false
-    }
+    if (!canUpload.value) throw new Error(t('ai.errContentSharingDisabled'))
+    const result = await uploadLectureFile(file, { signal: controller.signal })
+    if (isUnmounted || controller.signal.aborted) return
+    if (!result.success || !result.file) throw new Error(result.error || t('ai.uploadFailed'))
+    // An upload id alone is not an analysis. Attach it to a real model request.
+    await handleSend({ query: t('ai.uploadAnalyzeQuery'), scope: aiState.activeScope }, [{
+      type: 'document', transfer_method: 'local_file', upload_file_id: result.file.id,
+    }], controller.signal)
   } catch (err: unknown) {
-    if (isUnmounted) return
-    const errorMsg = err instanceof Error ? err.message : String(err)
-    const botIdx = difyMessages.value.findIndex((m) => m.id === botMsgId)
-    if (botIdx !== -1 && difyMessages.value[botIdx]) {
-      difyMessages.value[botIdx]!.isError = true
-      difyMessages.value[botIdx]!.error = errorMsg
-      difyMessages.value[botIdx]!.errorDetail = errorMsg
-      difyMessages.value[botIdx]!.isStreaming = false
-    }
+    if (isUnmounted || controller.signal.aborted) return
+    const detail = err instanceof Error ? err.message : String(err)
+    difyMessages.value.push({
+      id: `upload_error_${Date.now()}`, role: 'assistant', content: '',
+      createdAt: Date.now(), isError: true, error: detail, errorDetail: detail,
+    })
   } finally {
+    if (uploadController === controller) uploadController = null
     activeUploadCount.value = Math.max(0, activeUploadCount.value - 1)
   }
 }
@@ -525,10 +560,13 @@ const handleClearSessions = async () => {
     :current-section="currentSection"
     :selected-text="aiState.quotedText"
     :messages="difyMessages"
-    :is-streaming="isStreaming"
+    :is-streaming="isStreaming || isUploading"
     :status-state="companionStatus"
     :source-label="sourceLabel"
-    :can-upload="companionCaps.allowProxy && !isByokActive(byokConfig)"
+    :can-upload="canUpload"
+    :content-sharing="contentSharing"
+    :direct-sharing="useByokTransport"
+    @content-sharing-change="changeContentSharing"
     @close="aiState.closeSidebar()"
     @toggle-history="isHistoryOpen = !isHistoryOpen"
     @send="handleSend"

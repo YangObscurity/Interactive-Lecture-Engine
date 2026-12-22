@@ -53,9 +53,11 @@ import {
   validateThemeImportJson,
 } from '../../docs/.vitepress/theme/tokens/customTint'
 import * as notionSync from '../../docs/.vitepress/theme/components/ai/notionSync'
+import { setProxyContentCapabilities } from '../../docs/.vitepress/theme/components/ai/contentSharing'
 import { renderTemplate, useDifyChat } from '../../docs/.vitepress/theme/components/ai/useDifyChat'
 
 beforeEach(() => {
+  setProxyContentCapabilities({ checks: { ai: 'ok' }, aiContentSharing: false })
   localStorage.clear()
   sessionStorage.clear()
   resetByokRuntimeForTest()
@@ -143,6 +145,7 @@ describe('byokClient (spec board §02 / §14)', () => {
       'Explain ON vs WHERE',
       { current_lecture: 'g05-L19', outline: 'Joins' },
       [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }],
+      { allowSiteContent: true },
     )
     expect(req.url).toBe('https://openrouter.ai/api/v1/chat/completions')
     const parsedBody = JSON.parse(String(req.init.body)) as { model: string; stream: boolean; messages: Array<{ role: string }> }
@@ -768,7 +771,7 @@ describe('reader own-key tool loop and native tool_call SSE progress (WP-K3 Item
       throw new Error(`Unexpected fetch ${method} ${url}`)
     })
 
-    const chat = useDifyChat({ adapter: 'openai-compatible', fetchFn: mockFetch as unknown as typeof fetch })
+    const chat = useDifyChat({ adapter: 'openai-compatible', canShareSiteContent: () => true, fetchFn: mockFetch as unknown as typeof fetch })
     const res = await chat.sendMessage('什么是执行租约？')
     expect(res?.ok).toBe(true)
     expect(res?.assistantMessage.content).toBe('执行租约是一种限时授权凭证。')
@@ -814,7 +817,7 @@ describe('reader own-key tool loop and native tool_call SSE progress (WP-K3 Item
       return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
     })
 
-    const chat = useDifyChat({ adapter: 'openai-compatible', fetchFn: mockFetch as unknown as typeof fetch })
+    const chat = useDifyChat({ adapter: 'openai-compatible', canShareSiteContent: () => true, fetchFn: mockFetch as unknown as typeof fetch })
     const res = await chat.sendMessage('无限递归测试')
     expect(res?.ok).toBe(true)
     expect(modelCalls).toBe(2)
@@ -864,7 +867,7 @@ describe('reader own-key tool loop and native tool_call SSE progress (WP-K3 Item
         headers: { 'content-type': 'text/event-stream' },
       })
     })
-    const chat1 = useDifyChat({ adapter: 'openai-compatible', fetchFn: errFetch as unknown as typeof fetch })
+    const chat1 = useDifyChat({ adapter: 'openai-compatible', canShareSiteContent: () => true, fetchFn: errFetch as unknown as typeof fetch })
     const out1 = await chat1.sendMessage('查概念')
     expect(out1?.assistantMessage.toolCalls).toEqual([{ id: 'c_err', name: 'get_concept', state: 'error' }])
     expect(out1?.assistantMessage.content).toContain('工具暂未启用')
@@ -882,7 +885,7 @@ describe('reader own-key tool loop and native tool_call SSE progress (WP-K3 Item
         headers: { 'content-type': 'text/event-stream' },
       })
     })
-    const chat2 = useDifyChat({ adapter: 'openai-compatible', fetchFn: staticFetch as unknown as typeof fetch })
+    const chat2 = useDifyChat({ adapter: 'openai-compatible', canShareSiteContent: () => true, fetchFn: staticFetch as unknown as typeof fetch })
     const out2 = await chat2.sendMessage('无后端问答')
     expect(out2?.ok).toBe(true)
     expect(out2?.assistantMessage.content).toBe('纯静态回答')

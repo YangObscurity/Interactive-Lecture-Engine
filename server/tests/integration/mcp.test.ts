@@ -42,6 +42,7 @@ function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     notionApiVersion: '2022-06-28',
     allowNonLoopback: false,
     logLevel: 'info',
+    aiShareSiteContent: true, // This suite exercises explicitly enabled context/tool features.
     aiProvider: 'dify',
     difyApiBase: 'http://127.0.0.1:1',
     difyApiKey: 'dify-key',
@@ -107,6 +108,11 @@ describe('Stateless MCP endpoint & Dify tool_ticket integration (WP-K2 Item 3)',
 
     await new Promise<void>((resolveListen) => {
       mockDifyServer = createServer((req, res) => {
+        if (req.method === 'GET' && req.url === '/info') {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ mode: 'chat' }))
+          return
+        }
         const chunks: Buffer[] = []
         req.on('data', (chunk: Buffer) => chunks.push(chunk))
         req.on('end', () => {

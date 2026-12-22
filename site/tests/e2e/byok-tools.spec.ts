@@ -23,7 +23,7 @@ test.describe('WP-K3 Item 5: reader own-key tool loop (prod)', () => {
       route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' } }),
+        body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' }, aiContentSharing: false, aiFileUpload: false, aiUploadMaxBytes: 20 * 1024 * 1024 }),
       }),
     )
     await page.route('**/api/db/**', (route) =>
@@ -127,6 +127,13 @@ test.describe('WP-K3 Item 5: reader own-key tool loop (prod)', () => {
     // Open AI sidebar & ask question that triggers tool_calls
     await page.keyboard.press('Alt+a')
     await expect(page.locator('[data-ai-source]')).toHaveAttribute('data-ai-status', 'byok-unverified')
+    // Keys and proxy policy do not grant direct sharing: opt in visibly for this exact service.
+    // The separate ai-sidebar BYOK case retains the default query-only/no-reader-tools boundary.
+    const sharing = page.locator('[data-ai-content-sharing-toggle]')
+    await expect(sharing).not.toBeChecked()
+    await sharing.check()
+    await expect(sharing).toBeChecked()
+    await expect(page.locator('[data-ai-content-sharing]')).toContainText('已启用内容共享')
     await page.locator('.chat-textarea').fill('帮我查一下有效数字')
     await page.locator('.send-btn').click()
 
