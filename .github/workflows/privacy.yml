@@ -3,7 +3,7 @@ name: privacy
 # Third gate of the engine repository (S3, docs/authoring/README.md): build the example site
 # without any content/ and refuse personal data in the tracked files and in the built site.
 # Personal terms come from the LECTURE_PRIVACY_TERMS repository secret (one term per line); they never live in git.
-# The job does nothing in a repository without scripts/privacy/ENGINE_REPO (the private content repository).
+# Synthetic boundary tests always run. Tracked-file and build scans require scripts/privacy/ENGINE_REPO.
 
 on:
   push:
@@ -15,11 +15,14 @@ permissions:
 
 jobs:
   privacy:
-    runs-on: ubuntu-latest
-    env:
-      LECTURE_PRIVACY_TERMS: ${{ secrets.LECTURE_PRIVACY_TERMS }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: verify privacy boundaries with synthetic fixtures
+        run: node --test scripts/privacy/*.test.mjs
       - id: gate
         run: |
           if [ -f scripts/privacy/ENGINE_REPO ]; then echo "on=1" >> "$GITHUB_OUTPUT"; else echo "not the engine repository: skipped"; fi
@@ -34,11 +37,19 @@ jobs:
           cache-dependency-path: site/package-lock.json
       - if: steps.gate.outputs.on == '1'
         name: scan tracked files
+        env:
+          LECTURE_PRIVACY_TERMS: ${{ secrets.LECTURE_PRIVACY_TERMS }}
         run: node scripts/privacy/scan.mjs --tracked
       - if: steps.gate.outputs.on == '1'
         name: build the example site
         working-directory: site
+        env:
+          CONTENT_DIR: ${{ github.workspace }}/templates/demo-content
+          LECTURE_CONTENT_DIR: ${{ github.workspace }}/templates/demo-content
+          LECTURE_DEMO: '1'
         run: npm ci && npm run build
       - if: steps.gate.outputs.on == '1'
         name: scan the built site
+        env:
+          LECTURE_PRIVACY_TERMS: ${{ secrets.LECTURE_PRIVACY_TERMS }}
         run: node scripts/privacy/scan.mjs --dir site/docs/.vitepress/dist

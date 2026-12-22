@@ -12,7 +12,7 @@
 ```bash
 cd site
 npm ci
-node ../scripts/privacy/install-hook.mjs   # pre-commit 隐私检查
+node ../scripts/privacy/install-hook.mjs   # pre-commit / pre-push 隐私检查
 npm run dev
 ```
 
@@ -43,6 +43,14 @@ npm run test:e2e     # 动了界面或交互时跑
 - 颜色只用主题契约变量（`--lec-*`），不写颜色值；`npm run check:theme` 会检查。
 - 截图基准只用示例内容生成；改动影响截图时用 `npx playwright test --update-snapshots` 更新，并在 PR 里说明。
 - 新功能顺手补 `docs-dev/` 里对应的说明。
+
+## 用户文件与上游贡献
+
+用户自己的讲义、译文、图片和 UI 覆盖放在仓库外的内容根或被忽略的 `user-content/`，不要修改演示模板或核心字典来保存个人内容。完整目录约定与迁移说明见 [内容隔离](./docs-dev/CONTENT_ISOLATION.md)。
+
+正常 `npm ci` 会在带引擎标记的 Git 仓库安装 `pre-commit` 和 `pre-push` 检查；上面的手动命令也会安装两者。暂存区检查读取 Git 字节，推送检查包括较早提交中添加、随后删除的内容。不要以 `git add -f` 或跳过 hook 代替归属判断。
+
+从内容开发仓库提取通用引擎时，使用 `node scripts/privacy/export-engine.mjs --revision HEAD --out ../engine-review`。它只导出已提交的白名单源码和公开模板，输出新目录供审阅。再把导出的文件复制到公开引擎 fork 的独立 clone 中；不要直接推送旧私仓的分支或历史。`v2-ci` 的原有内容构建与产物上传均需单独显式开启，AI 审计工作流有各自的启用规则。
 
 ## 许可
 

@@ -5,6 +5,7 @@
   "type": "module",
   "description": "G01 讲义可交互阅读站点",
   "scripts": {
+    "prepare": "node ../scripts/privacy/install-hook.mjs --if-engine",
     "predev": "npm run content:sync -- --drafts",
     "dev": "vitepress dev docs",
     "prebuild": "npm run content:sync",
