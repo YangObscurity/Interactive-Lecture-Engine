@@ -8,7 +8,7 @@
 import { computed, ref, watch } from 'vue'
 import { withBase } from 'vitepress'
 import type { CurriculumData } from '../../curriculum/data'
-import { getRootLang, type MessageKey } from '../../i18n/index.ts'
+import { getRootLang, langLabel, type MessageKey } from '../../i18n/index.ts'
 import { useT } from '../../i18n/useT.ts'
 import { pad2 } from '../map/atlas/model'
 import type { ProgressStatus } from '../progress/types'
@@ -21,7 +21,7 @@ const props = defineProps<{
   progressReady: boolean
 }>()
 
-const { t } = useT()
+const { t, lang } = useT()
 const rootLang = getRootLang()
 
 const BAND_INITIAL_LIMIT = 6
@@ -165,6 +165,7 @@ function formatCode(item: ReadyNodeItem): string {
               :data-ready-lecture="item.id"
               :data-ready-group="item.groupId"
               :data-ready-diff="item.diff ?? 'unrated'"
+              :title="item.untranslated ? t('group.badge.original', { root: langLabel(lang, rootLang) }) : undefined"
             >
               <div class="hrn-card-top">
                 <span class="hrn-card-code-wrap">
@@ -176,7 +177,7 @@ function formatCode(item: ReadyNodeItem): string {
 
               <div class="hrn-card-main">
                 <i class="hrn-ready-dot" aria-hidden="true" />
-                <span class="hrn-card-title" :lang="item.untranslated ? rootLang : undefined">{{ item.title }}</span>
+                <span class="hrn-card-title" :lang="item.titleLang ?? (item.untranslated ? rootLang : undefined)">{{ item.title }}</span>
               </div>
 
               <div class="hrn-card-foot">

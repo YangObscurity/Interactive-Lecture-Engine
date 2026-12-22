@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildDemo, E2E_CONTENT_DIR } from './build_e2e.mjs'
+import { buildDemo, demoEnv, E2E_CONTENT_DIR } from './build_e2e.mjs'
 
 const SITE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const E2E_ROOT = path.join(SITE_DIR, '.access-e2e')
@@ -31,7 +31,7 @@ async function main() {
   if (code !== 0) process.exit(code)
   const r = spawnSync(process.execPath, [path.join('scripts', 'check_access_dist.mjs'), '--dist', E2E_DIST, '--manifest', E2E_MANIFEST], {
     cwd: SITE_DIR,
-    env: { ...process.env, ...ACCESS_E2E_ENV },
+    env: demoEnv(ACCESS_E2E_ENV),
     stdio: 'inherit',
   })
   process.exit(r.status ?? 1)

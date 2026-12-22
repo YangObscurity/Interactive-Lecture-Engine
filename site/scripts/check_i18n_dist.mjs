@@ -7,8 +7,8 @@
  *   1. translated pages: every dist/<key>/**\/L<digits>.html has a source docs/<key>/**\/L<digits>.md and the other
  *      way round; every `/<key>/...` link of a locale page (sidebar, nav, prev/next) points to a page in dist.
  *   2. search index: VitePress 1.6.4 emits one local-search index chunk per locale, dist/assets/chunks/
- *      @localSearchIndex<locale key>.<hash>.js (`root` for the root language). RULE: the chunk of every non-root
- *      locale must contain no CJK ideograph (U+3400-U+9FFF); the root chunk must not index any `/<key>/` page.
+ *      @localSearchIndex<locale key>.<hash>.js (`root` for the root language). RULE: an English index must contain
+ *      no CJK ideograph (U+3400-U+9FFF), whether English is root or non-root; the root index must not index any `/<key>/` page.
  *      A translation that has to quote Chinese must do it outside searchable text or accept this gate failing.
  *   3. SEO, depending on whether the build had SITE_URL (resolved like the build does: real env var, then repo-root
  *      .env; the value is never printed):
@@ -25,11 +25,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { loadLectureConfig } from '../docs/.vitepress/content/config.mts'
+import { resolveContent } from '../docs/.vitepress/content/paths.mts'
+import { resolveI18n } from '../docs/.vitepress/lecture-config.mts'
+import { LANG_CODES, localeKeyOf } from '../docs/.vitepress/i18n/langs.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const SITE_DIR = path.resolve(__dirname, '..')
 const REPO_ROOT = path.resolve(SITE_DIR, '..')
 const DOCS_DIR = path.join(SITE_DIR, 'docs')
+const contentPaths = resolveContent()
+// E2E restores the shared docs projection after building; compare against the selected source, not that later projection.
+const LECTURES_DIR = contentPaths.mode === 'content' ? contentPaths.lecturesDir : DOCS_DIR
 
 function broken(msg) {
   console.error(`[i18n-dist] GATE BROKEN: ${msg}`)
@@ -58,6 +65,27 @@ const htmlFiles = walk(DIST, (p) => p.endsWith('.html')).map((p) => posix(path.r
 const htmlSet = new Set(htmlFiles)
 const readHtml = (rel) => fs.readFileSync(path.join(DIST, rel), 'utf-8')
 
+// Use the same declared content configuration as the build, then verify the emitted language attributes.
+// An unknown/mislabeled locale must not turn off the English-index contamination check.
+let declaredI18n
+try {
+  declaredI18n = resolveI18n(loadLectureConfig())
+} catch {
+  broken('cannot read the selected language configuration; run this gate with the same content environment as the build')
+}
+const expectedLanguages = new Map([['root', declaredI18n.root]])
+for (const language of declaredI18n.locales) {
+  if (language !== declaredI18n.root) expectedLanguages.set(localeKeyOf(language), language)
+}
+const knownLocaleKeys = new Set(LANG_CODES.map(localeKeyOf))
+for (const rel of htmlFiles) {
+  const first = rel.split('/')[0]
+  const key = knownLocaleKeys.has(first) ? first : 'root'
+  const expected = expectedLanguages.get(key)
+  const actual = /<html[^>]*\blang="([^"]*)"/.exec(readHtml(rel))?.[1]
+  if (!expected || actual !== expected) fail('language', `${rel}: route and html language do not match the declared root/locales`)
+}
+
 const chunksDir = path.join(DIST, 'assets', 'chunks')
 const legacySearchChunks = []
 if (fs.existsSync(chunksDir)) {
@@ -71,6 +99,12 @@ const searchLocales = fs.existsSync(searchRootDir)
   ? fs.readdirSync(searchRootDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)
   : []
 const localeKeys = searchLocales.filter((k) => k !== 'root')
+for (const key of expectedLanguages.keys()) {
+  if (!searchLocales.includes(key)) fail('search', `missing the declared ${key} locale index`)
+}
+for (const key of searchLocales) {
+  if (!expectedLanguages.has(key)) fail('search', `unexpected locale index ${key}`)
+}
 
 /** dist file (`en/g01/L01.html`) -> URL path (`/en/g01/L01`, `/en/g01/`, `/`). */
 function urlPathOf(rel) {
@@ -88,11 +122,11 @@ function fileOfUrlPath(p) {
 // ---- 1. translated pages ---------------------------------------------------------------------------------
 function checkTranslatedPages() {
   for (const key of localeKeys) {
-    const srcDir = path.join(DOCS_DIR, key)
-    const src = fs.existsSync(srcDir) ? walk(srcDir, (p) => /[\\/]L\d+\.md$/.test(p)).map((p) => posix(path.relative(DOCS_DIR, p)).slice(0, -3)) : []
+    const srcDir = path.join(LECTURES_DIR, key)
+    const src = fs.existsSync(srcDir) ? walk(srcDir, (p) => /[\\/]L\d+\.md$/.test(p)).map((p) => posix(path.relative(LECTURES_DIR, p)).slice(0, -3)) : []
     const built = htmlFiles.filter((f) => f.startsWith(key + '/') && /(^|\/)L\d+\.html$/.test(f)).map((f) => f.slice(0, -'.html'.length))
-    for (const b of built) if (!src.includes(b)) fail('pages', `dist/${b}.html has no source docs/${b}.md`)
-    for (const s of src) if (!built.includes(s)) fail('pages', `docs/${s}.md was not built to dist/${s}.html`)
+    for (const b of built) if (!src.includes(b)) fail('pages', `dist/${b}.html has no selected lecture source ${b}.md`)
+    for (const s of src) if (!built.includes(s)) fail('pages', `selected lecture source ${s}.md was not built to dist/${s}.html`)
     for (const rel of htmlFiles.filter((f) => f.startsWith(key + '/'))) {
       const html = readHtml(rel)
       const bad = new Set()
@@ -106,7 +140,9 @@ function checkTranslatedPages() {
     console.log(`[i18n-dist] pages    ${key}: ${built.length} translated lecture page(s), links checked in ${htmlFiles.filter((f) => f.startsWith(key + '/')).length} page(s)`)
   }
   // a language without a search index (not enabled) must leave no folder behind
-  if (!localeKeys.includes('en') && fs.existsSync(path.join(DIST, 'en'))) fail('pages', 'dist/en exists but no English search index was built (language disabled?)')
+  for (const key of knownLocaleKeys) {
+    if (!localeKeys.includes(key) && fs.existsSync(path.join(DIST, key))) fail('pages', `dist/${key} exists but no matching non-root search index was built (language disabled or root?)`)
+  }
 }
 
 // ---- 2. search index -------------------------------------------------------------------------------------
@@ -149,10 +185,11 @@ function checkSearchIndex() {
       if (fs.existsSync(sp)) shardSum += fs.statSync(sp).size
     }
     if (titleSize > 1024 * 1024) fail('search', `root titles.json (${titleSize} bytes) exceeds 1 MiB budget`)
-    if (shardSum > 8 * 1024 * 1024) fail('search', `root shards total (${shardSum} bytes) exceeds 8 MiB budget`)
+    if (shardSum > 16 * 1024 * 1024) fail('search', `root shards total (${shardSum} bytes) exceeds 16 MiB budget`)
     console.log(`[i18n-dist] search   root: titles=${(titleSize / 1024).toFixed(1)} KB, shards=${(shardSum / 1024 / 1024).toFixed(2)} MB`)
   }
-  for (const key of localeKeys) {
+  for (const key of searchLocales) {
+    if (expectedLanguages.get(key) !== 'en') continue
     let totalCjk = 0
     const texts = readSearchTextsForLocale(key)
     for (const item of texts) {

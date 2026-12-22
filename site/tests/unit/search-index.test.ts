@@ -8,13 +8,15 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveGroups } from '../../docs/.vitepress/groups-source.mts'
-import { resolveBuildAccess } from '../../docs/.vitepress/access/build.mts'
+import { buildAccessRuntime, resolveBuildAccess, type ApplyAccessInput } from '../../docs/.vitepress/access/build.mts'
+import { devTierResponse } from '../../docs/.vitepress/access/vitePlugins.mts'
 import { checkDistSearchBudgets, inflateShardJson } from '../../docs/.vitepress/search/budget.ts'
 import {
   SHARDS_TOTAL_MAX_BYTES,
   TITLE_INDEX_MAX_BYTES,
   inflateTitleHeadings,
   slugifyHeading,
+  stripLectureTitlePrefix,
   type SearchManifestFile,
   type ShardPayload,
   type TitleIndexFile,
@@ -47,6 +49,13 @@ afterEach(() => {
 })
 
 describe('search markdown pruner', () => {
+  it('strips Chinese and English lecture prefixes where the result already labels the lecture number', () => {
+    expect(stripLectureTitlePrefix('第 2 讲：电阻')).toBe('电阻')
+    expect(stripLectureTitlePrefix('Lecture 02 · Resistors')).toBe('Resistors')
+    expect(stripLectureTitlePrefix('Example Lecture 2 – Resistors')).toBe('Resistors')
+    expect(stripLectureTitlePrefix('Lecture 2')).toBe('Lecture 2')
+  })
+
   it('drops frontmatter, code blocks, chart fences, math, HTML comments and tags while keeping headings path and prose', () => {
     const md = [
       '---',
@@ -206,6 +215,113 @@ describe('search index builder, access split & budget gates', () => {
     expect(JSON.stringify(enTitles)).not.toMatch(/[㐀-鿿]/)
   })
 
+  it('indexes metadata-only lectures in the matching locale and tier without their original headings or shards', async () => {
+    const docsRoot = makeCorpus()
+    const conceptsDir = makeTempDir('search-concepts-')
+    const concept = (term: string, english: string, group: string, extra = '') =>
+      `---\nterm: ${term}\nenglish: ${english}\naliases: [源语言别名]\ngroups: [${group}]\nstatus: published\n${extra}---\n\n## 源语言章节\n\nSOURCE_CONCEPT_BODY_321.`
+    writeMd(docsRoot, 'en/g01/L01.md', '---\ntitle: Lecture 1 · Actual translation\n---\n\n## Topic\n\nNew body.')
+    writeMd(docsRoot, 'en/g01/L02.md', '# H1 without frontmatter\n\n## Body headings still indexed')
+    writeMd(docsRoot, 'en/g01/L03.md', '# H1 without metadata\n\nTranslated content.')
+    writeMd(docsRoot, 'g04/L08.md', '---\nsearch: false\n---\n\nRoot page opted out of search.')
+    writeMd(docsRoot, 'g04/L09.md', '# Root lecture with a translated page')
+    writeMd(docsRoot, 'en/g04/L09.md', '---\nsearch: false\n---\n\nTranslated page opted out of search.')
+    writeMd(docsRoot, 'en/concepts/foreign-key.md', '---\nterm: Foreign key\ngroups: [G04]\nstatus: published\n---\n\nConcept description.')
+    writeMd(docsRoot, 'concepts/foreign-key.md', concept('外键', 'Foreign Key Root Metadata', 'G04'))
+    writeMd(docsRoot, 'concepts/hidden-term.md', concept('隐藏术语', 'Hidden Term Metadata', 'G04'))
+    writeMd(docsRoot, 'en/concepts/hidden-term.md', concept('Hidden term', 'Hidden term', 'G04', 'search: false\n'))
+    writeMd(docsRoot, 'concepts/actuation-lease.md', concept('执行租约', 'Actuation Lease', 'G04'))
+    writeMd(conceptsDir, 'network-fence.md', concept('网络防护', 'Restricted Network Fence', 'G09'))
+    const access = { default: 'public', enforcement: 'gateway', groups: { G09: { read: 'authenticated' } } } as const
+    const accessPlan = resolveBuildAccess(access, sampleGroups, {})
+    const options = {
+      docsRoot,
+      conceptsDir,
+      allGroups: sampleGroups,
+      localeKeys: ['en'],
+      accessPlan,
+      base: '/tutorial/',
+      cleanUrls: false,
+      lectureFallbackTitle: (_key: string, n: number) => `Lecture ${n}`,
+      localizedGroupTitles: { en: { G01: 'Circuits', G04: 'Relational Data', G09: 'Networks', CONCEPTS: 'Concepts' } },
+      localizedLectureMeta: { en: {
+        '/g01/L01': { title: 'Masked metadata title' },
+        '/g01/L02': { title: 'Lecture 2 · Title for a translated page' },
+        '/g04/L07': { title: 'Lecture 7 · Joining Tables' },
+        '/g04/L08': { title: 'Hidden root metadata' },
+        '/g04/L09': { title: 'Hidden localized metadata' },
+        '/g04/L99': { title: 'Missing lecture metadata' },
+        '/g09/L03': { title: 'Lecture 3 · Restricted Virtual Networks' },
+      } },
+    }
+    const { artifacts } = buildSearchArtifacts(options)
+    const publicTitles = JSON.parse(String(artifacts.get('search/en/titles.json'))) as TitleIndexFile
+    expect(publicTitles.groups.find((g) => g.id === 'CONCEPTS')?.title).toBe('Concepts')
+    expect(publicTitles.pages.find((p) => p[2] === 'G04-L07')).toEqual([
+      expect.any(Number), 7, 'G04-L07', '/tutorial/g04/L07.html', 'Lecture 7 · Joining Tables', [], [], [], true,
+    ])
+    expect(publicTitles.pages.filter((p) => p[2] === 'G01-L01').map((p) => p[3])).toEqual(['/tutorial/en/g01/L01.html'])
+    expect(publicTitles.pages.find((p) => p[2] === 'G01-L02')?.slice(3)).toEqual([
+      '/tutorial/en/g01/L02.html', 'Lecture 2 · Title for a translated page', [[2, 'Body headings still indexed']],
+    ])
+    expect(publicTitles.pages.find((p) => p[2] === 'G01-L03')?.slice(3, 5)).toEqual(['/tutorial/en/g01/L03.html', 'Lecture 3'])
+    expect(publicTitles.pages.find((p) => p[4] === 'Actuation Lease')?.slice(2)).toEqual([
+      'CONCEPT', '/tutorial/concepts/actuation-lease.html', 'Actuation Lease', [], [], ['G04'], true,
+    ])
+    expect(JSON.stringify(publicTitles)).not.toMatch(/Masked metadata|Hidden root|Hidden localized|Missing lecture|Restricted Virtual Networks|Restricted Network Fence|Foreign Key Root Metadata|Hidden Term Metadata|外键|源语言/)
+    expect(artifacts.has('search/en/shards/g04.sz')).toBe(false)
+    const enConceptShard = inflateShardJson<ShardPayload>(Buffer.from(artifacts.get('search/en/shards/concepts.sz') as Buffer))
+    expect(enConceptShard.pages).toEqual(['/tutorial/en/concepts/foreign-key.html'])
+    expect(JSON.stringify(enConceptShard)).not.toContain('SOURCE_CONCEPT_BODY_321')
+    const restricted = '_access/authenticated/search/en'
+    const tierTitles = JSON.parse(String(artifacts.get(`${restricted}/titles.json`))) as TitleIndexFile
+    expect(tierTitles.pages).toEqual([
+      [0, 3, 'G09-L03', '/tutorial/g09/L03.html', 'Lecture 3 · Restricted Virtual Networks', [], [], [], true],
+      [1, null, 'CONCEPT', '/tutorial/_access/authenticated/concepts/network-fence.html', 'Restricted Network Fence', [], [], ['G09'], true],
+    ])
+    const tierManifest = JSON.parse(String(artifacts.get(`${restricted}/manifest.json`))) as SearchManifestFile
+    expect(tierManifest.shards).toEqual([])
+
+    const accessInput: ApplyAccessInput = {
+      plan: accessPlan, groups: sampleGroups, allGroups: sampleGroups, localeKeys: ['en'], docsRoot,
+      searchOptions: () => options,
+    }
+    const runtime = buildAccessRuntime({}, accessInput)
+    expect(devTierResponse(runtime, accessInput, '/tutorial/', false, 'authenticated', 'search/en/titles.json')?.json).toEqual(tierTitles)
+
+    const partialPlan = resolveBuildAccess(access, sampleGroups, { LECTURE_BUILD_GROUPS: 'G01,G04' })
+    const partial = buildSearchArtifacts({ ...options, accessPlan: partialPlan })
+    expect([...partial.artifacts.keys()].every((key) => !key.startsWith('_access/'))).toBe(true)
+    expect(String(partial.artifacts.get('search/en/titles.json'))).not.toContain('Restricted Virtual Networks')
+
+    const engine = new LectureSearchEngine({
+      base: '/tutorial/', localeKeys: ['en'], siteData: () => ({}), statusOf: () => 'not_started', registerPool: false,
+      labels: {
+        lectureNo: (n) => `Lecture ${n}`, groupCount: (n) => String(n), groupSite: 'Site',
+        untranslated: () => 'Opens the Chinese original',
+        loadingBar: () => '', loadingIdle: () => '', statusLabel: (s) => s,
+      },
+      fetchFn: async (input) => {
+        const payload = artifacts.get(String(input).replace('/tutorial/', ''))
+        if (payload === undefined) return new Response(null, { status: 404 })
+        return new Response(typeof payload === 'string' ? payload : new Uint8Array(payload))
+      },
+    })
+    await engine.ensureLoaded('en', 'G04')
+    const hit = engine.query('en', 'Joining Tables', 'all', null).groups[0]?.items[0]
+    expect(hit).toMatchObject({
+      href: '/tutorial/g04/L07.html', noLabel: 'Lecture 7', titleParts: [{ text: 'Joining Tables', hit: true }],
+      untranslatedLabel: 'Opens the Chinese original', snippetParts: [], crumbParts: [],
+    })
+    expect(engine.query('en', 'Actual translation', 'all', null).groups[0]?.items[0]?.untranslatedLabel).toBeUndefined()
+    expect(engine.query('en', 'Foreign key', 'all', null).groups[0]?.groupTitle).toBe('Concepts')
+    expect(engine.query('en', 'Actuation Lease', 'group', 'G04').groups[0]?.items[0]).toMatchObject({
+      href: '/tutorial/concepts/actuation-lease.html', untranslatedLabel: 'Opens the Chinese original',
+      snippetParts: [], crumbParts: [],
+    })
+    await vi.waitFor(() => expect(engine.getLoadState('en', true).loading).toBe(false))
+  })
+
   it('fails build and post-dist checks when title index or shards exceed byte budgets or legacy chunk appears', () => {
     const docs = makeCorpus()
     expect(() =>
@@ -227,7 +343,26 @@ describe('search index builder, access split & budget gates', () => {
     expect(checkDistSearchBudgets(outDir).failures.join('\n')).toMatch(/search-legacy/)
   })
 
-  it('real site/docs corpus meets <= 1 MiB title index and <= 8 MiB compressed root shards budgets', async () => {
+  it('keeps root-English and translated-Chinese figure references in their own search language', () => {
+    const docs = makeTempDir('search-en-root-')
+    writeMd(docs, 'ex/L01.md', '---\ntitle: "Lecture 1 · Units"\n---\n\n## Example\n\nSee [](fig:diagram).\n\n<LectureFigure id="diagram" />\n')
+    writeMd(docs, 'zh/ex/L01.md', '---\ntitle: "第1讲 · 单位"\n---\n\n## 例子\n\n参见 [](fig:diagram)。\n\n<LectureFigure id="diagram" />\n')
+    const built = buildSearchArtifacts({
+      docsRoot: docs,
+      allGroups: [{ id: 'EX', dir: 'ex', title: 'Example' }],
+      rootLang: 'en',
+      localeKeys: ['zh'],
+      figureKindOf: () => 'figure',
+      localizedGroupTitles: { zh: { EX: '示例' } },
+    })
+    const root = JSON.stringify(inflateShardJson<ShardPayload>(built.artifacts.get('search/root/shards/ex.sz') as Buffer))
+    const zh = JSON.stringify(inflateShardJson<ShardPayload>(built.artifacts.get('search/zh/shards/ex.sz') as Buffer))
+    expect(root).toContain('Fig. 1-1')
+    expect(root).not.toMatch(/[㐀-鿿]/)
+    expect(zh).toContain('图 1-1')
+  })
+
+  it('real site/docs corpus meets <= 1 MiB title index and <= 16 MiB compressed root shards budgets', async () => {
     const docsRoot = path.resolve(__dirname, '../../docs')
     const { GROUPS } = await resolveGroups()
     const built = buildSearchArtifacts({

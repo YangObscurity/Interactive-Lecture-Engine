@@ -29,7 +29,7 @@ const docsRoot = contentPaths.docsRoot
 
 export default {
   watch: [
-    ...watchExistingFrom(here, [contentPaths.graphDir.graph, contentPaths.graphDir.graphNotion], contentPaths.mode),
+    ...watchExistingFrom(here, [contentPaths.graphDir.graph, contentPaths.graphDir.graphNotion, contentPaths.lecturesI18n], contentPaths.mode),
     '../../../*/L*.md',
   ],
   async load(): Promise<Record<string, CurriculumData>> {
@@ -41,6 +41,7 @@ export default {
       docsRoot,
       graphFile: contentPaths.graphDir.graph,
       notionFile: contentPaths.graphDir.graphNotion,
+      lecturesI18nFile: contentPaths.lecturesI18n,
       allGroups: GROUPS,
       keptGroupIds: plan.keptGroupIds,
       rootLang: i18n.root,

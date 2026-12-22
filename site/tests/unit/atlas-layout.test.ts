@@ -10,6 +10,7 @@ import type { AtlasLabels, AtlasLayout } from '../../docs/.vitepress/theme/map/a
 import { ATLAS_PRESETS, buildAtlasTree, countStatuses, isNodeOpen, packageName, splitSides } from '../../docs/.vitepress/theme/map/atlas/model.ts'
 import type { AtlasPreset, AtlasStatus } from '../../docs/.vitepress/theme/map/atlas/model.ts'
 import { inAnchor, outAnchor, skinOfImpl } from '../../docs/.vitepress/theme/map/atlas/skins.ts'
+import { buildCanvasIndex } from '../../docs/.vitepress/theme/map/canvas/model.ts'
 
 function group(id: string, n: number, slot: number, category: string): CurriculumGroup {
   const dir = id.toLowerCase()
@@ -53,6 +54,17 @@ function run(skin: 'reader' | 'datasheet', preset: AtlasPreset, statuses: Map<st
 
 describe('atlas tree', () => {
   const tree = buildAtlasTree(sample())
+
+  it('keeps metadata display language separate from the original destination in both maps', () => {
+    const data = sample()
+    const g = data.groups[0]!
+    g.categoryLang = 'zh-CN'
+    g.lectures[0] = { ...g.lectures[0]!, title: 'Circuits', titleLang: 'en', untranslated: true }
+    const atlas = buildAtlasTree(data)
+    expect(atlas.byId.get('cat-1')?.nameLang).toBe('zh-CN')
+    expect(atlas.byId.get('g01-l01')).toMatchObject({ name: 'Circuits', nameLang: 'en', lecture: { link: '/g01/L1', untranslated: true } })
+    expect(buildCanvasIndex(data).byId.get('g01-l01')).toMatchObject({ title: 'Circuits', titleLang: 'en', link: '/g01/L1', untranslated: true })
+  })
 
   it('centre > category > group > phase > lecture; groups of 8 or fewer have no phases', () => {
     expect(tree.root.kids.map((c) => c.id)).toEqual(['cat-1', 'cat-2', 'cat-3', 'cat-4'])

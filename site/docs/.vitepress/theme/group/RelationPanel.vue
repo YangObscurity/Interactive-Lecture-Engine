@@ -120,7 +120,7 @@ const readiness = computed(() => {
           <span>{{ t('card.lectureLine', { n: shown.n, title: shown.title }) }}</span>
         </div>
         <div class="gp-p-m">
-          {{ statusText(status) }}<template v-if="info?.category">{{ t('group.sep.semi') }}<span :lang="notionLang || undefined">{{ t('group.panel.category', { name: info.category }) }}</span></template
+          {{ statusText(status) }}<template v-if="info?.category">{{ t('group.sep.semi') }}<span>{{ t('group.panel.category', { name: info.category }) }}</span></template
           ><template v-if="info?.node">{{ t('group.sep.semi') }}{{ t('group.panel.node') }} <code>{{ info.node }}</code></template>
         </div>
         <div v-if="readiness" class="gp-p-r">{{ readiness }}</div>

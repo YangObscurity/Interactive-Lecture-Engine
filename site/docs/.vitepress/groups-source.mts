@@ -9,7 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { GroupI18n, SiteMetaI18n } from './i18n/data.ts'
 import { getExampleTextsPath, getSiteTextsPath, loadSiteTexts, toSiteMeta } from './site-texts.mts'
-import { resolveContent } from './content/paths.mts'
+import { assertReadableContentRoot, resolveContent, type ContentPaths } from './content/paths.mts'
 import { loadTsModule } from './content/ts-loader.mts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -95,11 +95,14 @@ function resolveSiteMeta(dir: string, legacy: SiteMeta | undefined): SiteMeta {
   return legacy ?? FALLBACK_SITE_META
 }
 
-export async function resolveGroups(dir: string = here) {
+export async function resolveGroups(dir: string = here, options: { paths?: ContentPaths } = {}) {
   const useContentPaths = path.resolve(dir) === path.resolve(here)
-  const contentPaths = useContentPaths ? resolveContent() : null
+  const contentPaths = options.paths ?? (useContentPaths ? resolveContent() : null)
+  if (contentPaths) assertReadableContentRoot(contentPaths)
+  // A selected content root is a complete boundary. Missing groups must not import an old in-place owner's data.
+  const candidates = contentPaths?.mode === 'content' ? GROUPS_CANDIDATES.slice(0, 1) : GROUPS_CANDIDATES
   const tried: string[] = []
-  for (const cand of GROUPS_CANDIDATES) {
+  for (const cand of candidates) {
     let abs: string
     if (cand.file === 'content/groups.ts' && contentPaths) {
       if (contentPaths.mode !== 'content') {
@@ -122,6 +125,7 @@ export async function resolveGroups(dir: string = here) {
     // 同源两个名字都试，第三方照契约写的内容源就不会「挂了却没生效」。
     const groups = (mod.GROUPS ?? mod.GROUP_META) as GroupMetaLike[] | undefined
     if (!Array.isArray(groups)) {
+      if (contentPaths?.mode === 'content') throw new Error('[content] The selected groups.ts must export a GROUPS or GROUP_META array; fix that content file instead of using an in-place fallback')
       tried.push(`${cand.file}（存在但未导出 GROUPS / GROUP_META 数组）`)
       continue
     }
@@ -132,7 +136,7 @@ export async function resolveGroups(dir: string = here) {
   // 而一个零课程组的空站点恰恰是合法的「引擎裸奔」状态（原位模式，即 LECTURE_DEMO=0 且没有 content/）。
   console.warn(
     `[groups] ⚠️ 未找到任何课程组来源，回退为空站点（无课程组）。尝试过：\n  - ${tried.join('\n  - ')}\n` +
-      '  原位模式只读 site/docs 里的讲义与 site/docs/.vitepress/groups.mts；要建自己的讲义库请运行 npm run init（创建 content/），' +
+      '  原位模式只读 site/docs 里的讲义与 site/docs/.vitepress/groups.mts；要建自己的讲义库请运行 npm run init（创建 user-content/），' +
       '要看引擎自带的示例内容请去掉 LECTURE_DEMO=0。'
   )
   return { GROUPS: [] as GroupMetaLike[], SITE_META: resolveSiteMeta(dir, undefined) }

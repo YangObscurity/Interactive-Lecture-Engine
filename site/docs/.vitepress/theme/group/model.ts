@@ -32,6 +32,7 @@ export interface LecInfo {
   groupDir: string
   groupTitle: string
   category: string
+  categoryLang?: string
   node?: string
   desc?: string
   diff?: number
@@ -76,6 +77,7 @@ export function indexCurriculum(data: CurriculumData | null): CurrIndex {
     groups.set(g.id, { id: g.id, dir: g.dir, title: g.title })
     for (const l of g.lectures) {
       const info: LecInfo = { id: l.id, n: l.n, title: l.title, link: l.link, groupId: g.id, groupDir: g.dir, groupTitle: g.title, category: l.category ?? '' }
+      if (l.categoryLang !== undefined) info.categoryLang = l.categoryLang
       if (l.node !== undefined) info.node = l.node
       if (l.desc !== undefined) info.desc = l.desc
       if (l.diff !== undefined) info.diff = l.diff

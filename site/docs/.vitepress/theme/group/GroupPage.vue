@@ -28,9 +28,9 @@ import { packageName, pad2 } from '../map/atlas/model.ts'
 import { LecSlot } from '../slots'
 import type { GroupMapProps } from '../slots'
 import { lectureIdOf, stripLectureNumber } from '../../curriculum/data'
-import { getRootLang, pickLocalized, translate } from '../../i18n/index.ts'
+import { getRootLang, langLabel, pickLocalized, pickLocalizedArray, translate } from '../../i18n/index.ts'
 import { useT } from '../../i18n/useT.ts'
-import type { I18nPages } from '../../i18n/data.ts'
+import type { I18nLectureMeta, I18nPages } from '../../i18n/data.ts'
 import GroupTitleBlock from './GroupTitleBlock.vue'
 import LaneMap from './LaneMap.vue'
 import RelationPanel from './RelationPanel.vue'
@@ -50,20 +50,27 @@ const router = useRouter()
 const localeKey = computed(() => (localeIndex.value === 'root' ? '' : localeIndex.value))
 const prefix = computed(() => localePrefix(localeKey.value))
 const i18nPages = computed(() => (theme.value as { i18nPages?: I18nPages }).i18nPages ?? {})
+const i18nLectureMeta = computed(() => (theme.value as { i18nLectureMeta?: I18nLectureMeta }).i18nLectureMeta)
 const rootLang = getRootLang()
 const rootName = translate(rootLang, 'lang.name')
-/** The Notion texts (description, category titles) are in the root language: mark them on a page of another language. */
+/** Notion descriptions are in the root language. */
 const notionLang = computed(() => (lang.value === rootLang ? '' : rootLang))
-const badgeTitle = computed(() => t('group.badge.original', { root: translate(lang.value, 'lang.name') }))
+const badgeTitle = computed(() => t('group.badge.original', { root: langLabel(lang.value, rootLang) }))
 const groupText = (field: 'title' | 'tagline' | 'summary'): string => pickLocalized(props.group, lang.value, field)
+const lectureLink = (path: string, title: string) =>
+  localizedLecture(path, title, localeKey.value, i18nPages.value, i18nLectureMeta.value, rootLang)
 
 // ---- data: the page's lectures, the curriculum (relations, Notion fields), the progress store ---------------------------
 
 const curriculum = useCurriculum({ initial: curriculumData[localeIndex.value] ?? curriculumData.root ?? null })
 const index = computed(() => indexCurriculum(curriculum.data.value))
 const curGroup = computed(() => curriculum.data.value?.groups.find((g) => g.id === props.group.id) ?? null)
+const category = computed(() => curGroup.value?.category || pickLocalized(props.group, lang.value, 'category'))
+const categoryLang = computed(() => curGroup.value?.category
+  ? curGroup.value.categoryLang ?? ''
+  : props.group.i18n?.[lang.value]?.category ? '' : notionLang.value)
 
-const rows = computed(() => props.group.lectures.map((l) => ({ ...l, ...localizedLecture(l.link, l.text, localeKey.value, i18nPages.value) })))
+const rows = computed(() => props.group.lectures.map((l) => ({ ...l, ...lectureLink(l.link, l.text) })))
 const translatedCount = computed(() => rows.value.filter((r) => r.translated).length)
 
 const progress = useProgress()
@@ -85,7 +92,8 @@ const lectures = computed<GroupLecture[]>(() =>
     const title = stripLectureNumber(r.title)
     const status = statusOf(id)
     const ready = readyOf(id)
-    return { id, n: r.n, title, href: r.path, untranslated: !r.translated, category: index.value.lec.get(id)?.category ?? '', status, ready, label: labelOf(r.n, title, status, ready) }
+    const meta = index.value.lec.get(id)
+    return { id, n: r.n, title, titleLang: r.titleLang, href: r.path, untranslated: !r.translated, category: meta?.category ?? '', categoryLang: meta?.categoryLang, status, ready, label: labelOf(r.n, title, status, ready) }
   }),
 )
 const byId = computed(() => new Map(lectures.value.map((l) => [l.id, l])))
@@ -95,6 +103,7 @@ const lanes = computed<LaneView[]>(() =>
     index: i,
     name: ln.category || (hasGraph.value ? t('group.lanes.unlinked') : t('group.lanes.all')),
     notion: ln.category !== '',
+    categoryLang: ln.lectures[0]?.categoryLang,
     lectures: ln.lectures,
   })),
 )
@@ -116,7 +125,7 @@ const cta = computed(() => {
   const startLabel = t('group.cta.start', { n: first?.n ?? 1 })
   const r = resumeRaw.value
   if (r) {
-    const v = localizedLecture(r.path, r.title, localeKey.value, i18nPages.value)
+    const v = lectureLink(r.path, r.title)
     return { kind: 'continue' as const, href: v.path, label: t('group.cta.continue', { title: stripLectureNumber(v.title) }), pct: t('group.cta.pct', { pct: Math.round(r.pct * 100) }), startHref, startLabel }
   }
   const reading = list.find((l) => l.status === 'reading')
@@ -133,9 +142,9 @@ const mapProps = computed<GroupMapProps>(() => ({
   pkg: packageName(total.value),
   read: readCount.value,
   total: total.value,
-  lectures: lectures.value.map((l) => ({ id: l.id, n: l.n, number: pad2(l.n), title: l.title, href: withBase(l.href), status: l.status, ready: l.ready, label: l.label })),
-  categories: lanes.value.map((ln) => ({ index: ln.index, name: ln.name, read: ln.lectures.filter((l) => l.status === 'read').length, total: ln.lectures.length })),
-  categoryLang: notionLang.value,
+  lectures: lectures.value.map((l) => ({ id: l.id, n: l.n, number: pad2(l.n), title: l.title, titleLang: l.titleLang, href: withBase(l.href), status: l.status, ready: l.ready, label: l.untranslated ? `${l.label} · ${badgeTitle.value}` : l.label })),
+  categories: lanes.value.map((ln) => ({ index: ln.index, name: ln.name, lang: ln.categoryLang, read: ln.lectures.filter((l) => l.status === 'read').length, total: ln.lectures.length })),
+  categoryLang: '',
   labels: { categories: t('group.map.categories'), padding: t('group.map.padding'), paddingNote: t('group.map.paddingNote'), lectures: t('group.map.lectures') },
 }))
 
@@ -401,12 +410,12 @@ onBeforeUnmount(() => {
   <div class="gp" :data-group="group.id" :data-gp-ready="gpReady ? '1' : undefined">
     <GroupTitleBlock
       :id="group.id"
-      :category="curGroup?.category ?? group.category ?? ''"
+      :category="category"
       :cat-slot="curGroup?.catSlot ?? group.catSlot ?? 1"
       :title="groupText('title')"
       :tagline="groupText('tagline')"
       :summary="groupText('summary')"
-      :tags="group.tags"
+      :tags="pickLocalizedArray(group, lang, 'tags')"
       :lecture-count="total"
       :stages="curGroup?.phases.length ?? 0"
       :chart-count="group.chartCount"
@@ -418,7 +427,7 @@ onBeforeUnmount(() => {
       :post="links.post"
       :prefix="prefix"
       :cta="cta"
-      :notion-lang="notionLang"
+      :notion-lang="categoryLang"
       :temp="Boolean(group.temp)"
     />
 
@@ -474,7 +483,6 @@ onBeforeUnmount(() => {
           :selected="selected"
           :pulse="pulse"
           :edge-style="edgeStyle"
-          :notion-lang="notionLang"
           :root-name="rootName"
           :root-lang="rootLang"
           :badge-title="badgeTitle"

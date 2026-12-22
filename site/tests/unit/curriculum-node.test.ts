@@ -60,8 +60,52 @@ describe('curriculum from a temporary docs folder', () => {
     const build = buildCurriculumFromDisk({ docsRoot: root, graphFile: path.join(root, 'none.json'), allGroups: [grp('A')], keptGroupIds: ['A'], rootLang: 'zh-CN', otherLangs: ['en'] })
     expect(build.byLocale.en?.groups[0]?.lectures).toEqual([
       { id: 'a-l01', n: 1, title: 'One', link: '/en/a/L01' },
-      { id: 'a-l02', n: 2, title: '二', link: '/a/L02', untranslated: true },
+      { id: 'a-l02', n: 2, title: '二', titleLang: 'zh-CN', link: '/a/L02', untranslated: true },
     ])
+  })
+
+  it('uses localized metadata and graph categories independently from translated page availability', () => {
+    const docsRoot = fixture({
+      'a/L01.md': md('第1讲 · 一'),
+      'a/L02.md': md('第2讲 · 二'),
+      'a/L03.md': md('第3讲 · 三'),
+      'en/a/L01.md': md('Lecture 1 · Body Title'),
+      'lectures-i18n.json': JSON.stringify({
+        '/a/L01': { en: { title: 'Lecture 1 · Metadata Title' } },
+        '/a/L02': { en: { title: 'Lecture 2 · Metadata Only' } },
+      }),
+      'graph.json': JSON.stringify({
+        nodes: [
+          { id: 'first', lecture: '/a/L01', category: 'circuits' },
+          { id: 'second', lecture: '/a/L02', category: 'circuits' },
+          { id: 'third', lecture: '/a/L03', category: 'measurement' },
+        ],
+        categories: [
+          { id: 'circuits', title: '电路', i18n: { en: { title: 'Circuits' } } },
+          { id: 'measurement', title: '测量', i18n: { en: { title: ' ' } } },
+        ],
+        edges: [['first', 'second']],
+      }),
+    })
+    const build = buildCurriculumFromDisk({
+      docsRoot,
+      graphFile: path.join(docsRoot, 'graph.json'),
+      lecturesI18nFile: path.join(docsRoot, 'lectures-i18n.json'),
+      allGroups: [grp('A', { category: '基础', i18n: { en: { category: 'Foundations' } } })],
+      keptGroupIds: ['A'],
+      rootLang: 'zh-CN',
+      otherLangs: ['en'],
+    })
+    const en = build.byLocale.en?.groups[0]
+    expect(en?.category).toBe('Foundations')
+    expect(en?.categoryLang).toBeUndefined()
+    expect(en?.lectures).toEqual([
+      { id: 'a-l01', n: 1, title: 'Body Title', link: '/en/a/L01', node: 'first', category: 'Circuits' },
+      { id: 'a-l02', n: 2, title: 'Metadata Only', titleLang: 'en', link: '/a/L02', untranslated: true, node: 'second', category: 'Circuits' },
+      { id: 'a-l03', n: 3, title: '三', titleLang: 'zh-CN', link: '/a/L03', untranslated: true, node: 'third', category: '测量', categoryLang: 'zh-CN' },
+    ])
+    expect(build.byLocale.root?.groups[0]?.lectures[1]).toMatchObject({ title: '二', category: '电路', link: '/a/L02' })
+    expect(build.byLocale.en?.edges).toEqual(build.byLocale.root?.edges)
   })
 
   it('leaves groups that are not built out, keeps their colour slot, and does not warn about edges into them', () => {

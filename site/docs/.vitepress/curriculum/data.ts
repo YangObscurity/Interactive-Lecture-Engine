@@ -14,8 +14,8 @@
  * look a status up without any conversion.
  */
 import { pickLocalized } from '../i18n/index.ts'
-import type { GroupI18n } from '../i18n/data.ts'
-import type { LangCode } from '../i18n/langs.ts'
+import type { GroupI18n, I18nLectureMeta } from '../i18n/data.ts'
+import { isLangCode, type LangCode } from '../i18n/langs.ts'
 import { parseLecture } from '../theme/core/route.ts'
 
 // ---- shapes -----------------------------------------------------------------------------------------------------
@@ -25,18 +25,22 @@ export interface CurriculumLecture {
   id: string
   /** Lecture number (from the file name `L19.md`). */
   n: number
-  /** Title without the "Lecture 19 ·" prefix. In a language the lecture is not translated into: the root-language title. */
+  /** Title without the "Lecture 19 ·" prefix. */
   title: string
+  /** Text language when the page destination alone does not identify it. */
+  titleLang?: LangCode
   /** URL path of the page to open (the translated page, or the root-language page when `untranslated`). */
   link: string
-  /** Set (always `true`) when the title and the link are the root-language ones because the language has no translation of it. */
+  /** Set when the locale has no lecture page and the link opens the root-language page. */
   untranslated?: true
   // ---- Notion fields (P4a WP-H3, docs-dev/MAP.md): present only when the lecture has a node in graph.json (and a
-  // ---- record in graph-notion.json). They are the Chinese originals in every language bucket. Missing data = field absent.
+  // ---- record in graph-notion.json). Descriptions remain in their source language. Missing data = field absent.
   /** Node id in `graph.json`. */
   node?: string
   /** Notion category title (`graph.json` `categories[].title` of the node's category). */
   category?: string
+  /** Language of a category label that falls back to text in a different language. */
+  categoryLang?: LangCode
   /** The Notion 说明 text. */
   desc?: string
   /** Difficulty, 1-5. */
@@ -48,7 +52,7 @@ export interface CurriculumLecture {
 }
 
 /** The Notion fields of a lecture (a `CurriculumLecture` without the page fields). */
-export type NotionFields = Pick<CurriculumLecture, 'node' | 'category' | 'desc' | 'diff' | 'min' | 'url'>
+export type NotionFields = Pick<CurriculumLecture, 'node' | 'category' | 'categoryLang' | 'desc' | 'diff' | 'min' | 'url'>
 
 export interface CurriculumPhase {
   /** Frontmatter `phase`, or the lecture range `1-4` (with an en dash) for an automatic phase. */
@@ -62,8 +66,10 @@ export interface CurriculumGroup {
   id: string
   dir: string
   title: string
+  titleLang?: LangCode
   /** Category name in the language of the data; '' when the group has none. */
   category: string
+  categoryLang?: LangCode
   /** Colour slot 1-8 of the category (`--lec-cat-<slot>`), assigned over ALL groups of the site, so it does not move when a group is left out. */
   catSlot: number
   /** Formal temporary group flag (`groups.ts` `temp: true`): sorted last, badged, DB/local progress only. */
@@ -235,7 +241,7 @@ export interface SourceGroup {
 export interface GraphLike {
   nodes: ReadonlyArray<{ id?: unknown; lecture?: unknown; category?: unknown }>
   edges: ReadonlyArray<unknown>
-  /** `[{ id: 'cat_13', title: '...' }]`; optional. */
+  /** `[{ id: 'cat_13', title: '...', i18n: { en: { title: '...' } } }]`; optional. */
   categories?: ReadonlyArray<unknown>
 }
 
@@ -248,6 +254,8 @@ export interface LocaleInput {
   lang: LangCode
   /** Root page path (`/g05/L18`) -> the translated page. Absent for the root language. */
   translations?: Readonly<Record<string, { link: string; title: string }>>
+  /** Localized titles keyed by root page path. Independent of page availability. */
+  lectureMeta?: I18nLectureMeta
 }
 
 export interface BuildInput {
@@ -312,19 +320,29 @@ export function notionFieldsOf(rec: unknown): Pick<NotionFields, 'desc' | 'diff'
  * Notion fields per lecture id, from the graph (node id, category title) and the Notion record of the node. A lecture with
  * no node gets no entry; a second node on the same lecture is ignored (the first in graph order wins).
  */
-export function notionByLecture(graph: GraphLike | null | undefined, notion: NotionLike | null | undefined): Map<string, NotionFields> {
+export function notionByLecture(
+  graph: GraphLike | null | undefined,
+  notion: NotionLike | null | undefined,
+  lang?: LangCode,
+  rootLang?: LangCode,
+): Map<string, NotionFields> {
   const out = new Map<string, NotionFields>()
   if (!graph) return out
-  const titles = new Map<string, string>()
-  for (const c of graph.categories ?? []) if (isRec(c) && typeof c.id === 'string' && typeof c.title === 'string' && c.title.trim() !== '') titles.set(c.id, c.title.trim())
+  const titles = new Map<string, Pick<NotionFields, 'category' | 'categoryLang'>>()
+  for (const c of graph.categories ?? []) {
+    if (!isRec(c) || typeof c.id !== 'string') continue
+    const entry = lang && isRec(c.i18n) ? c.i18n[lang] : undefined
+    const localized = isRec(entry) && typeof entry.title === 'string' ? entry.title.trim() : ''
+    const category = localized || (typeof c.title === 'string' ? c.title.trim() : '')
+    if (!category) continue
+    titles.set(c.id, { category, ...(!localized && lang !== rootLang && rootLang ? { categoryLang: rootLang } : {}) })
+  }
   for (const n of graph.nodes) {
     if (typeof n.id !== 'string' || typeof n.lecture !== 'string') continue
     const hit = lectureOfPath(n.lecture)
     if (!hit || out.has(hit.id)) continue
-    const f: NotionFields = { node: n.id }
-    const cat = typeof n.category === 'string' ? titles.get(n.category) : undefined
-    if (cat !== undefined) f.category = cat
-    Object.assign(f, notionFieldsOf(notion?.[n.id]))
+    const category = typeof n.category === 'string' ? titles.get(n.category) : undefined
+    const f: NotionFields = { node: n.id, ...category, ...notionFieldsOf(notion?.[n.id]) }
     out.set(hit.id, f)
   }
   return out
@@ -409,14 +427,16 @@ export function buildCurriculum(input: BuildInput): CurriculumBuild {
   const edges = [...union].map((k) => k.split('\u0000') as [string, string]).sort(byPair)
   const both = [...fromGraph].filter((k) => fromRequires.has(k)).length
 
-  const notionOf = notionByLecture(input.graph, input.notion)
   const byLocale: Record<string, CurriculumData> = {}
   for (const loc of input.locales) {
+    const notionOf = notionByLecture(input.graph, input.notion, loc.lang, rootLoc.lang)
     const groups: CurriculumGroup[] = input.groups.map((g) => ({
       id: g.id,
       dir: g.dir,
       title: pickLocalized(g, loc.lang, 'title'),
+      ...(loc.lang !== rootLoc.lang && g.title.trim() && !g.i18n?.[loc.lang]?.title?.trim() ? { titleLang: rootLoc.lang } : {}),
       category: pickLocalized(g, loc.lang, 'category'),
+      ...(loc.lang !== rootLoc.lang && g.category?.trim() && !g.i18n?.[loc.lang]?.category?.trim() ? { categoryLang: rootLoc.lang } : {}),
       catSlot: input.slotOf(g.id),
       ...(g.temp === true ? { temp: true as const } : {}),
       ...(g.map === false ? { map: false as const } : {}),
@@ -427,10 +447,12 @@ export function buildCurriculum(input: BuildInput): CurriculumBuild {
           const notionFields = notionOf.get(id)
           const rootTitle = stripLectureNumber(l.title && l.title.trim() !== '' ? l.title : input.fallbackTitle(rootLoc.lang, l.n))
           const base = ((): CurriculumLecture => {
-            if (loc.key === 'root' || loc.translations === undefined) return { id, n: l.n, title: rootTitle, link: l.link }
-            const tr = loc.translations[l.link]
-            if (!tr) return { id, n: l.n, title: rootTitle, link: l.link, untranslated: true }
-            return { id, n: l.n, title: stripLectureNumber(tr.title !== '' ? tr.title : input.fallbackTitle(loc.lang, l.n)), link: tr.link }
+            if (loc.key === 'root') return { id, n: l.n, title: rootTitle, link: l.link }
+            const tr = loc.translations?.[l.link]
+            const metaTitle = loc.lectureMeta?.[l.link]?.title?.trim()
+            if (tr) return { id, n: l.n, title: stripLectureNumber(tr.title.trim() || metaTitle || input.fallbackTitle(loc.lang, l.n)), link: tr.link }
+            if (metaTitle) return { id, n: l.n, title: stripLectureNumber(metaTitle), titleLang: loc.lang, link: l.link, untranslated: true }
+            return { id, n: l.n, title: rootTitle, titleLang: rootLoc.lang, link: l.link, untranslated: true }
           })()
           return notionFields ? { ...base, ...notionFields } : base
         }),
@@ -456,7 +478,8 @@ function isLecture(l: unknown): l is CurriculumLecture {
   if (!isRec(l) || typeof l.id !== 'string' || typeof l.n !== 'number' || typeof l.title !== 'string' || typeof l.link !== 'string') return false
   const optStr = (v: unknown): boolean => v === undefined || typeof v === 'string'
   const optNum = (v: unknown): boolean => v === undefined || (typeof v === 'number' && Number.isFinite(v))
-  return optStr(l.node) && optStr(l.category) && optStr(l.desc) && optStr(l.url) && optNum(l.diff) && optNum(l.min)
+  return optStr(l.node) && optStr(l.category) && optStr(l.desc) && optStr(l.url) && optNum(l.diff) && optNum(l.min) &&
+    (l.titleLang === undefined || isLangCode(l.titleLang)) && (l.categoryLang === undefined || isLangCode(l.categoryLang))
 }
 
 export function isGroup(g: unknown): g is CurriculumGroup {
@@ -466,6 +489,8 @@ export function isGroup(g: unknown): g is CurriculumGroup {
     typeof g.dir === 'string' &&
     typeof g.title === 'string' &&
     typeof g.category === 'string' &&
+    (g.titleLang === undefined || isLangCode(g.titleLang)) &&
+    (g.categoryLang === undefined || isLangCode(g.categoryLang)) &&
     typeof g.catSlot === 'number' &&
     (g.temp === undefined || typeof g.temp === 'boolean') &&
     (g.map === undefined || g.map === false) &&

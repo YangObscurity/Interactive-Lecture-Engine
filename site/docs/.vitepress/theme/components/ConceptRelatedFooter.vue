@@ -10,7 +10,7 @@
 import { computed, onMounted } from 'vue'
 import { useData, useRoute, withBase } from 'vitepress'
 import { useT } from '../../i18n/useT.ts'
-import type { MessageKey } from '../../i18n/index.ts'
+import { getRootLang, type MessageKey } from '../../i18n/index.ts'
 import type { ConceptPanels } from '../../concepts/graph'
 import type { RelationRole } from '../../concepts/related'
 import { endBodyHydration } from '../core/bodyHydration'
@@ -91,7 +91,10 @@ onMounted(() => {
           <a :href="withBase(item.route)" class="lec-concept-related-link" :data-lecture-link="item.id">
             <span>
               <span class="lec-concept-related-code">{{ item.id }}</span>
-              · {{ item.title }}
+              · <span :lang="item.titleLang">{{ item.title }}</span>
+              <span v-if="item.untranslated" class="lec-cpanel-summary">
+                {{ t('group.badge.original', { root: t(getRootLang() === 'en' ? 'lang.label.en' : 'lang.label.zhCN') }) }}
+              </span>
             </span>
             <span class="lec-concept-related-code">{{ t('concepts.occurrenceTimes', { n: item.count }) }}</span>
           </a>

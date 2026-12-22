@@ -43,15 +43,22 @@ export function prepareDemoCopy(copyDir = E2E_CONTENT_COPY) {
   fs.cpSync(E2E_CONTENT_DIR, copyDir, { recursive: true })
   fs.copyFileSync(path.join(copyDir, 'e2e', 'site.config.ts'), path.join(copyDir, 'site.config.ts'))
   fs.rmSync(path.join(copyDir, 'e2e'), { recursive: true, force: true })
+  // Keep the original benchmark corpus (LOG's five translations) for stable byte budgets and missing-translation tests.
+  // The shipped demo has all 46 translations and is validated independently; only this disposable copy is reduced.
+  const english = path.join(copyDir, 'lectures', 'en')
+  for (const group of fs.readdirSync(english, { withFileTypes: true })) {
+    if (group.isDirectory() && group.name !== 'log') fs.rmSync(path.join(english, group.name), { recursive: true, force: true })
+  }
   return copyDir
 }
 
-/** Environment of every step that must see the demo content (the copy). `extra` (e.g. LECTURE_ACCESS_JSON) on top. */
+/** Environment of every demo step. Extra test settings cannot replace the isolated content selection. */
 export function demoEnv(extra = {}) {
-  return { ...process.env, LECTURE_CONTENT_DIR: E2E_CONTENT_COPY, ...extra }
+  // A developer's primary alias or forced-demo flag must not replace the isolated, writable test copy.
+  return { ...process.env, ...extra, CONTENT_DIR: E2E_CONTENT_COPY, LECTURE_CONTENT_DIR: E2E_CONTENT_COPY, LECTURE_DEMO: '0' }
 }
 
-/** The environment without the demo: the site's own content (LECTURE_CONTENT_DIR as the caller had it, or none). */
+/** The caller's content selection, restored after the isolated build. */
 function ownEnv() {
   return { ...process.env }
 }

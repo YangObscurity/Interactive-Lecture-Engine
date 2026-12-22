@@ -16,7 +16,7 @@ import { createFigureKindLookup, resolveFigureXrefsForSearch } from '../../docs/
 import { cleanProseSegment, extractSearchablePage } from '../../docs/.vitepress/search/markdown.ts'
 
 const dirs: string[] = []
-function makeFixture() {
+function makeFixture(rootLang: 'zh-CN' | 'en' = 'zh-CN') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'f8-xref-'))
   dirs.push(root)
   const figuresDir = path.join(root, 'figures')
@@ -108,7 +108,8 @@ function makeFixture() {
         ['g01', 'G01'],
         ['g09', 'G09'],
       ]),
-      localeKeys: ['en'],
+      localeKeys: [rootLang === 'en' ? 'zh' : 'en'],
+      rootLang,
       accessPlan: plan,
       isBuild: true,
     }),
@@ -199,6 +200,20 @@ describe('figures/markdown (build-time numbering & cross-references)', () => {
     const props = decodeFigurePayload<ResolvedFigureMountProps>(enc)
     expect(props?.items[0]?.caption).toBe('First system figure')
     expect(html).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+
+  it('uses English figures on an English root and Chinese figures on its zh translation', () => {
+    const { md } = makeFixture('en')
+    const source = 'See [](fig:alpha).\n\n<LectureFigure id="alpha" />\n'
+    const english = md.render(source, { relativePath: 'g01/L01.md' })
+    const chinese = md.render(source, { relativePath: 'zh/g01/L01.md' })
+    expect(english).toContain('>Fig. 1-1</a>')
+    expect(chinese).toContain('>图 1-1</a>')
+    const payload = (html: string) => decodeFigurePayload<ResolvedFigureMountProps>(/encoded="([^"]+)"/.exec(html)?.[1] ?? '')
+    expect(payload(english)?.items[0]?.caption).toBe('First system figure')
+    expect(payload(chinese)?.items[0]?.caption).toBe('第一个系统图')
+    expect(payload(english)?.items[0]?.sourceText).toMatch(/^Source:/)
+    expect(payload(chinese)?.items[0]?.sourceText).toMatch(/^出处：/)
   })
 
   it('ignores code blocks and inline code, but throws on unknown id, kind mismatch, or cross-tier citations', () => {

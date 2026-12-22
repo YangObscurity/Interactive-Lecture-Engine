@@ -50,6 +50,7 @@ function makeSite(groups: readonly GroupDir[]): SiteLike {
     { text: 'Groups', items: groups.map((g) => ({ text: `${g.id} title`, link: `${prefix}${g.dir}/` })) },
   ]
   const i18nPages = Object.fromEntries(groups.flatMap((g) => [1, 2].map((n) => [`/${g.dir}/L0${n}`, { title: `${g.id} EN ${n}` }])))
+  const i18nLectureMeta = Object.fromEntries(groups.map((g) => [`/${g.dir}/L03`, { title: `${g.id} metadata only` }]))
   return {
     lang: 'zh-CN',
     themeConfig: {
@@ -62,7 +63,7 @@ function makeSite(groups: readonly GroupDir[]): SiteLike {
     },
     locales: {
       root: { label: '', lang: 'zh-CN' },
-      en: { label: '', lang: 'en', link: '/en/', themeConfig: { outline: { label: 'On this page' }, nav: nav('/en/'), sidebar: sidebar('/en/'), i18nPages } },
+      en: { label: '', lang: 'en', link: '/en/', themeConfig: { outline: { label: 'On this page' }, nav: nav('/en/'), sidebar: sidebar('/en/'), i18nPages, i18nLectureMeta } },
     },
   }
 }
@@ -98,6 +99,14 @@ describe('splitSiteData / mergeSiteData', () => {
     expect(realKeys(en.sidebar as object)).toEqual(['/en/g01/', '/en/courses/g01/'])
     expect(placeholderKeys(en.sidebar as object).sort()).toEqual(['/en/g02/', '/en/g03/', '/en/xr/'])
     expect(Object.keys(en.i18nPages as object)).toEqual(['/g01/L01', '/g01/L02', '/courses/g01/L01', '/courses/g01/L02'])
+    expect(en.i18nLectureMeta).toEqual({
+      '/g01/L03': { title: 'G01 metadata only' },
+      '/courses/g01/L03': { title: 'EX metadata only' },
+    })
+    expect(slices.authenticated?.locales.en?.i18nLectureMeta).toEqual({
+      '/g02/L03': { title: 'G02 metadata only' },
+      '/xr/L03': { title: 'XR metadata only' },
+    })
     expect(Object.keys(slices).sort()).toEqual(['authenticated', 'grp-aaaaaaaa'])
     expect(slices.authenticated?.groups.map((p) => (p.value as { id: string }).id)).toEqual(['G02', 'XR'])
     expect(slices.authenticated?.totals).toEqual({ lectures: 4 + 6, charts: 5 + 15 })

@@ -27,8 +27,10 @@ export interface GraphPaths {
 
 export interface ContentPaths {
   mode: ContentMode
-  /** S6: true when nothing else is configured and the engine's demo content (templates/demo-content) is the root. */
+  /** True for bundled demo content, including an explicit or equivalent path. Authoring is read-only. */
   demo?: boolean
+  /** An explicitly empty content-directory setting disables content authoring. Reads may still use a fallback. */
+  writeDisabled?: boolean
   root: string
   repoRoot: string
   siteRoot: string
@@ -62,12 +64,16 @@ export interface ContentPaths {
   ignoredContentDir: string | null
   themeDir: string
   publicDir: string
-  /** Where `npm run init` creates a content root: `LECTURE_CONTENT_DIR` when set, else `<repo>/content`. */
+  /** Where `npm run init` creates a content root: an explicit directory, else `<repo>/user-content`. */
   initTarget: string
   /** The engine's template for a new content repository (`<repo>/templates/content`). */
   templateDir: string
   /** Optional per-site rules of `npm run check:content` (`<root>/check.config.json`; in-place `site/check.config.json`). */
   checkConfig: string
+  /** Optional localized lecture metadata (`<root>/lectures-i18n.json`; in-place `site/lectures-i18n.json`). */
+  lecturesI18n: string
+  /** Optional site UI overrides: `<root>/i18n/<language>.json`; in-place `site/i18n/`. */
+  i18nDir: string
   /** The owner's own authoring rules read by coding agents (`<root>/AUTHORING.local.md`). */
   authoringLocal: string
 }
@@ -108,6 +114,31 @@ function isDirectory(dir: string): boolean {
   } catch {
     return false
   }
+}
+
+/** Reading an explicitly selected root must fail clearly; only init is allowed to create a missing root. */
+export function assertReadableContentRoot(paths: Pick<ContentPaths, 'mode' | 'root'>): void {
+  if (paths.mode !== 'content' || isDirectory(paths.root)) return
+  throw new Error(`[content] Selected content directory is missing or is not a directory: ${paths.root}. Check CONTENT_DIR / LECTURE_CONTENT_DIR, or run npm run init to create a new content directory.`)
+}
+
+/** Resolve existing ancestors too, so an init target below a symlink cannot disguise bundled content. */
+function realPathWithMissingTail(target: string): string {
+  let existing = target
+  const tail: string[] = []
+  while (!fs.existsSync(existing)) {
+    const parent = path.dirname(existing)
+    if (parent === existing) return target
+    tail.unshift(path.basename(existing))
+    existing = parent
+  }
+  return path.join(fs.realpathSync(existing), ...tail)
+}
+
+/** Includes missing descendants and aliases; authoring must check each destination, not just its selected root. */
+export function isBundledDemoPath(target: string, demoDir: string): boolean {
+  const relative = path.relative(realPathWithMissingTail(demoDir), realPathWithMissingTail(target))
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
 }
 
 function buildContentModePaths(
@@ -155,6 +186,8 @@ function buildContentModePaths(
     initTarget: root,
     templateDir: templateDirOf(repoRoot),
     checkConfig: path.join(root, 'check.config.json'),
+    lecturesI18n: path.join(root, 'lectures-i18n.json'),
+    i18nDir: path.join(root, 'i18n'),
     authoringLocal: path.join(root, 'AUTHORING.local.md'),
   }
 }
@@ -175,9 +208,10 @@ export function translationDirOf(paths: Pick<ContentPaths, 'lecturesDir'>, local
 
 /**
  * Resolve content root and all engine/content paths.
- * Priority: env `LECTURE_CONTENT_DIR` (always content mode) > `<repo>/content` when it is a content root
- * (holds `site.config.ts` or `groups.ts`) > the engine's demo content `<repo>/templates/demo-content` (content mode,
- * `demo: true`, `initTarget` still `<repo>/content`; off with `LECTURE_DEMO=0`) > in-place mode.
+ * Priority: explicit CONTENT_DIR > legacy LECTURE_CONTENT_DIR > user-content > legacy content > bundled demo.
+ * An explicit empty setting blocks authoring and shadows the lower-priority alias, but keeps read fallback.
+ * LECTURE_DEMO=1 overrides every other selection; LECTURE_DEMO=0 disables only the demo fallback.
+ * Explicit paths are never replaced by another root when missing (init may create one, sync/build reports it).
  */
 export function resolveContent(options: ResolveContentOptions = {}): ContentPaths {
   const repoRoot = options.repoRoot ? path.resolve(options.repoRoot) : DEFAULT_REPO_ROOT
@@ -187,27 +221,54 @@ export function resolveContent(options: ResolveContentOptions = {}): ContentPath
   const vpRoot = path.join(docsRoot, '.vitepress')
   const defaultSiteConfig = path.join(siteRoot, 'lecture.config.ts')
 
-  const envRaw = (env.LECTURE_CONTENT_DIR ?? '').trim()
+  const configured = env.CONTENT_DIR !== undefined ? env.CONTENT_DIR : env.LECTURE_CONTENT_DIR
+  const envRaw = (configured ?? '').trim()
+  const writeDisabled = configured !== undefined && envRaw === ''
+  const demoDir = demoContentDirOf(repoRoot)
+  const userContentDir = path.join(repoRoot, 'user-content')
+  const demoMode = (env.LECTURE_DEMO ?? '').trim()
+  if (demoMode === '1') {
+    if (!isDirectory(demoDir) || !isContentRoot(demoDir)) {
+      throw new Error('[content] LECTURE_DEMO=1 requires the bundled templates/demo-content directory; restore the engine templates')
+    }
+    return {
+      ...buildContentModePaths(demoDir, repoRoot, siteRoot, docsRoot, vpRoot, defaultSiteConfig),
+      demo: true,
+      writeDisabled,
+      initTarget: userContentDir,
+    }
+  }
   if (envRaw !== '') {
     const root = path.isAbsolute(envRaw) ? path.resolve(envRaw) : path.resolve(repoRoot, envRaw)
-    return buildContentModePaths(root, repoRoot, siteRoot, docsRoot, vpRoot, defaultSiteConfig)
+    const demo = isBundledDemoPath(root, demoDir)
+    return {
+      ...buildContentModePaths(root, repoRoot, siteRoot, docsRoot, vpRoot, defaultSiteConfig),
+      ...(demo ? { demo: true, initTarget: userContentDir } : {}),
+      writeDisabled,
+    }
   }
 
   const repoContentDir = path.join(repoRoot, 'content')
   const repoContentExists = isDirectory(repoContentDir)
-  if (repoContentExists && isContentRoot(repoContentDir)) {
-    return buildContentModePaths(repoContentDir, repoRoot, siteRoot, docsRoot, vpRoot, defaultSiteConfig)
+  for (const root of [userContentDir, repoContentDir]) {
+    if (isDirectory(root) && isContentRoot(root)) {
+      return {
+        ...buildContentModePaths(root, repoRoot, siteRoot, docsRoot, vpRoot, defaultSiteConfig),
+        initTarget: userContentDir,
+        ...(isBundledDemoPath(root, demoDir) ? { demo: true } : {}),
+        writeDisabled,
+      }
+    }
   }
 
-  // S6: no content of its own -> the engine's demo content (templates/demo-content), read like a content root.
-  // `npm run init` still targets <repo>/content, which takes over once it exists. LECTURE_DEMO=0 keeps in-place mode.
-  const demoDir = demoContentDirOf(repoRoot)
-  if ((env.LECTURE_DEMO ?? '').trim() !== '0' && isDirectory(demoDir) && isContentRoot(demoDir)) {
+  // The bundled demo is read-only; init creates a separate, ignored owner directory.
+  if (demoMode !== '0' && isDirectory(demoDir) && isContentRoot(demoDir)) {
     return {
       ...buildContentModePaths(demoDir, repoRoot, siteRoot, docsRoot, vpRoot, defaultSiteConfig),
       demo: true,
+      writeDisabled,
       ignoredContentDir: repoContentExists ? repoContentDir : null,
-      initTarget: repoContentDir,
+      initTarget: userContentDir,
     }
   }
 
@@ -215,6 +276,7 @@ export function resolveContent(options: ResolveContentOptions = {}): ContentPath
   const publicDir = path.join(docsRoot, 'public')
   return {
     mode: 'in-place',
+    writeDisabled,
     root: repoRoot,
     repoRoot,
     siteRoot,
@@ -239,9 +301,11 @@ export function resolveContent(options: ResolveContentOptions = {}): ContentPath
     ignoredContentDir: repoContentExists ? repoContentDir : null,
     themeDir: path.join(vpRoot, 'themes'),
     publicDir,
-    initTarget: repoContentDir,
+    initTarget: userContentDir,
     templateDir: templateDirOf(repoRoot),
     checkConfig: path.join(siteRoot, 'check.config.json'),
+    lecturesI18n: path.join(siteRoot, 'lectures-i18n.json'),
+    i18nDir: path.join(siteRoot, 'i18n'),
     authoringLocal: path.join(repoRoot, 'AUTHORING.local.md'),
   }
 }

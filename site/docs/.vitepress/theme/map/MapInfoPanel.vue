@@ -14,7 +14,7 @@ defineProps<{ content: MapInfoContent | null; open: boolean }>()
   <aside class="lec-map-panel lec-map-info" :class="{ 'lec-map-info-on': open }" aria-live="polite">
     <slot>
       <template v-if="content">
-        <b v-if="content.title">{{ content.title }}</b>
+        <b v-if="content.title">{{ content.titlePrefix }}<span :lang="content.titleLang">{{ content.title }}</span></b>
         <span v-for="(line, i) in content.lines ?? []" :key="`l${i}`">{{ line }}</span>
         <template v-for="(s, i) in content.sections ?? []" :key="`s${i}`">
           <b v-if="s.heading" :class="s.tone ? `lec-map-info-${s.tone}` : undefined">{{ s.heading }}</b>
@@ -52,6 +52,7 @@ defineProps<{ content: MapInfoContent | null; open: boolean }>()
 .lec-map-info.lec-map-info-on { opacity: 1; visibility: visible; }
 .lec-map-info b { display: block; margin-bottom: 2px; }
 .lec-map-info span { display: block; font-size: 12.5px; color: var(--lec-text-muted); }
+.lec-map-info b > span { display: inline; font: inherit; color: inherit; }
 .lec-map-info ul { margin: 4px 0; padding-left: 16px; font-size: 12.5px; }
 .lec-map-info .lec-map-info-pre { color: var(--lec-accent); }
 .lec-map-info .lec-map-info-post { color: var(--lec-done-text); }

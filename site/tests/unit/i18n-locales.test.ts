@@ -9,6 +9,7 @@ import {
   v2Hreflang,
   v2LocaleConfig,
   v2LocaleKeys,
+  v2LocalizedGroupTitles,
   v2Locales,
   v2OtherLangs,
   v2ReadingModeHead,
@@ -68,6 +69,31 @@ describe('v2Locales', () => {
     expect(pages['/courses/g01/L01']?.title).toBe(v2Translations.en?.['/courses/g01/L01']?.title)
   })
 
+  it('publishes metadata separately and only for known, included root lectures', () => {
+    const cfg = v2Locales({
+      groups: [{ ...groups[0]!, lectures: [{ link: '/courses/g01/L01' }, { link: '/courses/g01/L02' }, { link: '/courses/g01/L03' }] }],
+      siteMeta,
+      includeRootPath: (rootPath) => !rootPath.endsWith('/L03'),
+      lectureMeta: { en: {
+        '/courses/g01/L01': { title: 'Metadata for a translated page' },
+        '/courses/g01/L02': { title: 'Metadata without a translated page' },
+        '/courses/g01/L03': { title: 'Excluded lecture' },
+        '/courses/g01/L99': { title: 'Missing lecture' },
+      } },
+    })?.en?.themeConfig
+    expect(cfg?.i18nPages).toEqual({ '/courses/g01/L01': { title: "Example Lecture 1 · Ohm's Law" } })
+    expect(cfg?.i18nLectureMeta).toEqual({
+      '/courses/g01/L01': { title: 'Metadata for a translated page' },
+      '/courses/g01/L02': { title: 'Metadata without a translated page' },
+    })
+  })
+
+  it('builds the Concepts heading from each locale dictionary', () => {
+    const titles = v2LocalizedGroupTitles(groups)
+    expect(titles.root?.CONCEPTS).toBe('概念')
+    expect(titles.en?.CONCEPTS).toBe('Concepts')
+  })
+
   it('chrome strings are in the locale language', () => {
     expect(locales?.en?.themeConfig?.docFooter).toEqual({ prev: 'Previous lecture', next: 'Next lecture' })
   })
@@ -76,10 +102,10 @@ describe('v2Locales', () => {
     expect(v2Search()).toBeUndefined()
   })
 
-  it('v2LocaleConfig: locales present; no srcExclude while en is enabled', () => {
+  it('v2LocaleConfig enables en and excludes the duplicate prefix of the root language', () => {
     const cfg = v2LocaleConfig({ groups, siteMeta })
     expect(cfg.locales).toBeDefined()
-    expect(cfg.srcExclude).toBeUndefined()
+    expect(cfg.srcExclude).toEqual(['zh/**'])
     expect(typeof cfg.transformPageData).toBe('function')
   })
 

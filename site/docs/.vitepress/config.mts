@@ -8,7 +8,7 @@ import { mathPlugin } from './math.mts'
 import { lectureExportPlugin } from './plugins/lectureExportPlugin.mjs'
 import { apiModePlugin } from './plugins/apiModePlugin.mjs'
 import { crossDriveFsPlugin } from './plugins/crossDriveFsPlugin.mts'
-import { v2ChromeStrings, v2Head, v2Home, v2Modules, v2IgnoreDeadLinks, v2Lang, v2LectureFallback, v2LocaleConfig, v2LocaleLinks, v2NavLabels, v2LocaleKeys, v2OtherLangs, v2ReadingModeHead, v2HomeMapHead, v2Search, v2SearchPlugin, v2ViteAlias, v2VitePlugins, v2WriteSearchDist, emitCompanionPromptsDist, withCategorySlots } from './config.v2.mts'
+import { v2ChromeStrings, v2Head, v2Home, v2Modules, v2IgnoreDeadLinks, v2Lang, v2LectureFallback, v2LectureMeta, v2LocaleConfig, v2LocaleLinks, v2NavLabels, v2LocaleKeys, v2OtherLangs, v2ReadingModeHead, v2HomeMapHead, v2Search, v2SearchBuildOptions, v2SearchPlugin, v2SiteMessages, v2Translations, v2ViteAlias, v2VitePlugins, v2WriteSearchDist, emitCompanionPromptsDist, withCategorySlots } from './config.v2.mts'
 import { FALLBACK_SITE_META, resolveGroups } from './groups-source.mts'
 import { assertSiteTexts, fillLecturesToken, listEmptyFields, loadSiteTexts, siteTextsProblems } from './site-texts.mts'
 import { readTitle } from './i18n/scan.mts'
@@ -174,14 +174,16 @@ if (!isProductionBuild) {
 // Partial builds (LECTURE_BUILD_GROUPS / --audience): pages cite lectures of groups that were left out (a concept page lists
 // the lectures of all its groups); those links are dead only because of the filter, so they are not reported.
 // VitePress passes the link only (no source file), so the rule is the link shape: /<removed group dir>/L<n>.
-const removedGroupDirs = accessPlan.removedGroupIds.map((id) => id.toLowerCase())
+const removedGroupDirs = accessPlan.removedGroupIds.map(
+  (id) => GROUPS.find((g) => g.id === id)?.dir.toLowerCase() ?? id.toLowerCase(),
+)
 const partialBuildDeadLinkRule: NonNullable<UserConfig['ignoreDeadLinks']> =
   removedGroupDirs.length === 0
     ? v2IgnoreDeadLinks
     : [
         ...v2IgnoreDeadLinks,
         (url: string) => {
-          const m = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?([a-z0-9]+)\/L\d+/i.exec(url)
+          const m = /^(?:\/|(?:\.\/)?\.\.\/)(?:[a-z]{2}(?:-[a-z]{2})?\/)?([a-z0-9]+)\/(?:L\d+|$)/i.exec(url)
           return Boolean(m && removedGroupDirs.includes((m[1] as string).toLowerCase()))
         },
       ]
@@ -332,6 +334,7 @@ const curriculum = (): CurriculumBuild =>
     docsRoot,
     graphFile: contentPaths.graphDir.graph,
     notionFile: contentPaths.graphDir.graphNotion,
+    lecturesI18nFile: contentPaths.lecturesI18n,
     allGroups: GROUPS,
     keptGroupIds: accessPlan.keptGroupIds,
     rootLang: v2Lang,
@@ -387,7 +390,11 @@ export default async () =>
         if (tierRes.tier !== accessPlan.inlineTier && !isDraft) {
           fm.accessTier = tierRes.tier
         }
-        fm.conceptPanels = conceptPanelsOf(conceptGraphFor(slug, isDraft), slug, tierRes.tier)
+        const localeKey = conceptMatch[1]
+        const locale = localeKey && v2LocaleKeys.includes(localeKey)
+          ? { rootLang: v2Lang, translations: v2Translations[localeKey], lectureMeta: v2LectureMeta[localeKey] }
+          : undefined
+        fm.conceptPanels = conceptPanelsOf(conceptGraphFor(slug, isDraft), slug, tierRes.tier, locale)
         fm.conceptMeta = {
           slug,
           term: parsed.meta.term,
@@ -451,7 +458,7 @@ export default async () =>
       },
       /** 第 13 步：构建期 KaTeX。只认 \(…\) / \[…\] / $$…$$，**不接管裸 $…$ 与 ```math 围栏** */
       config: (md) => {
-        md.use(mathPlugin)
+        md.use(mathPlugin, { rootLang: v2Lang, localeKeys: v2LocaleKeys })
         md.use(cjkEmphasisPlugin)
         md.use(v2LocaleLinks)
         md.use(
@@ -460,6 +467,7 @@ export default async () =>
             groupDirs: figureGroupDirs,
             groupIdByDir,
             localeKeys: v2LocaleKeys,
+            rootLang: v2Lang,
             accessPlan,
             isBuild: isProductionBuild,
           }),
@@ -542,6 +550,8 @@ export default async () =>
       lectureModules: v2Modules,
       // P4a: home page settings (default expansion of the overview map)
       lectureHome: v2Home,
+      // UI strings are public to this site's readers; the source stays in the active content root.
+      lectureMessages: v2SiteMessages,
       socialLinks: [],
     },
     vite: {
@@ -682,4 +692,8 @@ export default async () =>
     notionKnowledgeGraphFile: contentPaths.graphDir.notionKnowledgeGraph,
     publicDir: contentPaths.publicDir,
     curriculum,
+    searchOptions: (base, cleanUrls) => v2SearchBuildOptions({
+      docsRoot, allGroups: GROUPS, conceptsDir: contentPaths.conceptsDir, accessPlan, base, cleanUrls,
+    }),
+    searchMetadataFile: contentPaths.lecturesI18n,
   })

@@ -20,6 +20,7 @@ import {
   type MyCredential,
 } from '../../api/auth'
 import { shortDateTime } from '../dashboardData'
+import { authErrorKey } from '../authError'
 
 const emit = defineEmits<{
   loggedOut: []
@@ -53,10 +54,8 @@ function errText(err: unknown, context: 'password' | 'passkey' | 'general' = 'ge
       return context === 'passkey' ? t('dsh.acct.passkeyGatewayMsg') : t('dsh.acct.pwGatewayMsg')
     }
     if (err.error === 'cannot_remove_last_login_method') return t('dsh.acct.errLastLoginMethod')
-    return err.message || err.error
   }
-  if (err instanceof Error) return err.message
-  return String(err)
+  return t(authErrorKey(err))
 }
 
 function algName(alg: number): string {

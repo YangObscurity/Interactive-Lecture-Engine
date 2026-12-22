@@ -30,7 +30,7 @@ defineProps<GroupMapProps>()
     <ul class="gm-cats" :aria-label="labels.categories">
       <li v-for="c in categories" :key="c.index">
         <button type="button" :data-lane="c.index">
-          <span class="nm" :lang="categoryLang || undefined">{{ c.name }}</span>
+          <span class="nm" :lang="c.lang || categoryLang || undefined">{{ c.name }}</span>
           <span class="bar" aria-hidden="true"><i :style="{ width: `${c.total ? Math.round((100 * c.read) / c.total) : 0}%` }" /></span>
           <span class="cnt">{{ c.read }} / {{ c.total }}</span>
         </button>

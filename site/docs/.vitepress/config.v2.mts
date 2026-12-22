@@ -15,8 +15,10 @@ import { loadLectureConfig } from './content/config.mts'
 import { SETTINGS } from '../../config/schema.ts'
 import { loadSources, resolveAll } from '../../scripts/config/env.mts'
 import { resolveHome, resolveI18n, resolveModules } from './lecture-config.mts'
-import { translate, pickLocalized, pickSiteText, LANG_CODES, localeKeyOf, type LangCode } from './i18n/index.ts'
-import type { GroupI18n, I18nPages, SiteMetaI18n } from './i18n/data.ts'
+import { translate, pickLocalized, pickSiteText, configureSiteMessages, LANG_CODES, localeKeyOf, type LangCode } from './i18n/index.ts'
+import { readSiteMessages } from './i18n/site-messages.mts'
+import type { GroupI18n, I18nLectureMeta, I18nPages, SiteMetaI18n } from './i18n/data.ts'
+import { lectureMetaForLang, readLecturesI18nFile } from './i18n/lectures.mts'
 import { fillLecturesToken } from './site-texts-schema.ts'
 import { scanTranslations, type TranslationScan } from './i18n/scan.mts'
 import { localeLinksPlugin, type MarkdownItLike } from './plugins/localeLinks.mts'
@@ -35,6 +37,9 @@ import type { AccessPlan } from './access/tiers.ts'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const contentPaths = resolveContent()
 const lectureConfig = loadLectureConfig({ paths: contentPaths })
+/** Public UI text selected from the site's own content root; never an engine-source override. */
+export const v2SiteMessages = readSiteMessages(contentPaths, resolveI18n(lectureConfig).locales)
+configureSiteMessages(v2SiteMessages)
 const themesDir = path.join(here, 'themes')
 
 /** Throws (failing dev/build) when a theme pack or override is invalid. */
@@ -186,10 +191,17 @@ export const v2OtherLangs: LangCode[] = i18nResolved.locales.filter((l) => l !==
 export const v2LocaleKeys: string[] = v2OtherLangs.map(localeKeyOf)
 
 /** Route prefixes of languages that are NOT enabled: `docs/<key>/**` is excluded from the build. */
-const disabledKeys: string[] = LANG_CODES.filter((l) => !i18nResolved.locales.includes(l)).map(localeKeyOf)
+const disabledKeys: string[] = LANG_CODES.filter((l) => l === v2Lang || !i18nResolved.locales.includes(l)).map(localeKeyOf)
 
 /** Which lectures exist in which non-root language (`docs/<key>/**` files named L<digits>.md), scanned once at config load. */
 export const v2Translations: TranslationScan = scanTranslations(docsRoot, v2LocaleKeys)
+
+function localizedLectureMetadata(file: string): Record<string, I18nLectureMeta> {
+  const metadata = readLecturesI18nFile(file)
+  return Object.fromEntries(v2OtherLangs.map((lang) => [localeKeyOf(lang), lectureMetaForLang(metadata, lang)]))
+}
+
+export const v2LectureMeta = localizedLectureMetadata(contentPaths.lecturesI18n)
 
 /** Minimal group shape the locale builders need (the processed groups of config.mts fit it). */
 export interface V2LocaleGroup {
@@ -198,6 +210,7 @@ export interface V2LocaleGroup {
   title: string
   temp?: boolean
   i18n?: GroupI18n
+  lectures?: readonly { link: string }[]
 }
 
 export interface V2LocaleInput {
@@ -206,10 +219,11 @@ export interface V2LocaleInput {
   totals?: { lectures: number; charts: number }
   /** P3b: false for the root path (`/g05/L01`) of a lecture whose group is not built; its `i18nPages` entry is left out. Default: all. */
   includeRootPath?: (rootPath: string) => boolean
+  lectureMeta?: Readonly<Record<string, I18nLectureMeta>>
 }
 
-/** `themeConfig` of a non-root locale: chrome strings, nav, sidebar, plus the translation map. */
-export type V2LocaleTheme = DefaultTheme.Config & { i18nPages: I18nPages }
+/** `themeConfig` of a non-root locale, with separate maps for pages and localized titles. */
+export type V2LocaleTheme = DefaultTheme.Config & { i18nPages: I18nPages; i18nLectureMeta: I18nLectureMeta }
 
 /**
  * WP-F3: disable VitePress' monolithic local search (`@localSearchIndex*.js` = 27.7 MB) cleanly by leaving
@@ -223,6 +237,7 @@ export interface V2SearchInput {
   docsRoot: string
   allGroups: readonly (SearchGroupMeta & { i18n?: GroupI18n })[]
   conceptsDir?: string
+  lecturesI18nFile?: string
   accessPlan?: AccessPlan
   base?: string
   cleanUrls?: boolean
@@ -239,10 +254,10 @@ export function v2ConceptExcludes(
 export function v2LocalizedGroupTitles(
   allGroups: readonly (SearchGroupMeta & { i18n?: GroupI18n })[],
 ): Record<string, Record<string, string>> {
-  const out: Record<string, Record<string, string>> = {}
+  const out: Record<string, Record<string, string>> = { root: { CONCEPTS: tr(v2Lang, 'search.groupConcepts') } }
   for (const lang of v2OtherLangs) {
     const key = localeKeyOf(lang)
-    const map: Record<string, string> = {}
+    const map: Record<string, string> = { CONCEPTS: tr(lang, 'search.groupConcepts') }
     for (const g of allGroups) map[g.id] = pickLocalized(g, lang, 'title')
     out[key] = map
   }
@@ -251,6 +266,7 @@ export function v2LocalizedGroupTitles(
 
 export function v2SearchBuildOptions(input: V2SearchInput): BuildSearchOptions {
   return {
+    rootLang: v2Lang,
     docsRoot: input.docsRoot,
     allGroups: input.allGroups,
     localeKeys: v2LocaleKeys,
@@ -260,11 +276,13 @@ export function v2SearchBuildOptions(input: V2SearchInput): BuildSearchOptions {
     excludes: [...disabledKeys.map((k) => `${k}/**`), ...v2DashboardExcludes(), ...v2ConceptExcludes(true)],
     accessPlan: input.accessPlan,
     localizedGroupTitles: v2LocalizedGroupTitles(input.allGroups),
+    localizedLectureMeta: localizedLectureMetadata(input.lecturesI18nFile ?? contentPaths.lecturesI18n),
+    lectureFallbackTitle: (key, n) => v2LectureFallback(v2OtherLangs.find((lang) => localeKeyOf(lang) === key) ?? v2Lang, n),
   }
 }
 
 export function v2SearchPlugin(input: V2SearchInput): PluginOption {
-  return createSearchVitePlugin(() => v2SearchBuildOptions(input))
+  return createSearchVitePlugin(() => v2SearchBuildOptions(input), input.lecturesI18nFile ?? contentPaths.lecturesI18n)
 }
 
 export function v2WriteSearchDist(outDir: string, input: V2SearchInput): void {
@@ -273,7 +291,7 @@ export function v2WriteSearchDist(outDir: string, input: V2SearchInput): void {
 }
 
 /** Translated lectures of `dir` in locale `key`, by lecture number. */
-function translatedLectures(key: string, lang: LangCode, dir: string): Array<{ n: number; text: string; link: string }> {
+function translatedLectures(key: string, lang: LangCode, dir: string, lectureMeta: I18nLectureMeta): Array<{ n: number; text: string; link: string }> {
   const prefix = `/${dir}/`
   const out: Array<{ n: number; text: string; link: string }> = []
   for (const [rootPath, page] of Object.entries(v2Translations[key] ?? {})) {
@@ -281,7 +299,7 @@ function translatedLectures(key: string, lang: LangCode, dir: string): Array<{ n
     const m = /^L(\d+)$/.exec(rootPath.slice(prefix.length))
     if (!m) continue
     const n = Number(m[1])
-    out.push({ n, text: page.title || v2LectureFallback(lang, n), link: page.link })
+    out.push({ n, text: page.title || lectureMeta[rootPath]?.title || v2LectureFallback(lang, n), link: page.link })
   }
   return out.sort((a, b) => a.n - b.n)
 }
@@ -293,6 +311,7 @@ export function siteDescription(siteMeta: V2LocaleInput['siteMeta'], lang: LangC
 
 function localeThemeConfig(lang: LangCode, input: V2LocaleInput): V2LocaleTheme {
   const key = localeKeyOf(lang)
+  const lectureMeta = (input.lectureMeta ?? v2LectureMeta)[key] ?? {}
   const labels = v2NavLabels(lang)
   const groupTitle = (g: V2LocaleGroup) => `${g.id} · ${pickLocalized(g, lang, 'title')}`
   const fullTitle = pickSiteText(input.siteMeta, lang, 'name')
@@ -302,15 +321,21 @@ function localeThemeConfig(lang: LangCode, input: V2LocaleInput): V2LocaleTheme 
     : fullTitle
   const sidebar: DefaultTheme.SidebarMulti = {}
   for (const g of input.groups) {
-    const items = translatedLectures(key, lang, g.dir).map((l) => ({ text: l.text, link: l.link }))
+    const items = translatedLectures(key, lang, g.dir, lectureMeta).map((l) => ({ text: l.text, link: l.link }))
     if (items.length) sidebar[`/${key}/${g.dir}/`] = [{ text: groupTitle(g), collapsed: false, items }]
   }
   const i18nPages: I18nPages = {}
   for (const [rootPath, page] of Object.entries(v2Translations[key] ?? {})) {
     if (input.includeRootPath && !input.includeRootPath(rootPath)) continue
     const n = Number(/L(\d+)$/.exec(rootPath)?.[1] ?? 0)
-    i18nPages[rootPath] = { title: page.title || v2LectureFallback(lang, n) }
+    i18nPages[rootPath] = { title: page.title || lectureMeta[rootPath]?.title || v2LectureFallback(lang, n) }
   }
+  const rootLecturePaths = new Set(input.groups.flatMap((g) => (g.lectures ?? []).map((l) => l.link)))
+  const i18nLectureMeta: I18nLectureMeta = Object.fromEntries(
+    Object.entries(lectureMeta).filter(([rootPath]) =>
+      rootLecturePaths.has(rootPath) && (!input.includeRootPath || input.includeRootPath(rootPath)),
+    ),
+  )
   return {
     ...v2ChromeStrings(lang),
     siteTitle,
@@ -324,6 +349,7 @@ function localeThemeConfig(lang: LangCode, input: V2LocaleInput): V2LocaleTheme 
     ],
     sidebar,
     i18nPages,
+    i18nLectureMeta,
   }
 }
 

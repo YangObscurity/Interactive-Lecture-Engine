@@ -133,10 +133,10 @@ export interface DevTierData {
   contentType?: string
 }
 
-const searchBuildCache = new Map<string, ReturnType<typeof buildSearchArtifacts>>()
+let searchBuildCache = new WeakMap<AccessRuntime, Map<string, ReturnType<typeof buildSearchArtifacts>>>()
 
 export function invalidateAccessSearchCache(): void {
-  searchBuildCache.clear()
+  searchBuildCache = new WeakMap()
 }
 
 /** What `/_access/<tier>/<rest>` answers in dev. Reads the source files, no server needed; exported for tests. */
@@ -187,10 +187,15 @@ export function devTierResponse(runtime: AccessRuntime, input: ApplyAccessInput,
 
   const splitSearch = /^search\/([^/]+)\/(manifest\.json|titles\.json|shards\/[^/]+\.sz)$/.exec(rest)
   if (splitSearch) {
-    const cacheKey = `${input.docsRoot}|${base}|${cleanUrls}|${runtime.plan.tiers.map((x) => x.id).join(',')}`
-    let built = searchBuildCache.get(cacheKey)
+    const cacheKey = `${input.docsRoot}|${base}|${cleanUrls}`
+    let cache = searchBuildCache.get(runtime)
+    if (!cache) {
+      cache = new Map()
+      searchBuildCache.set(runtime, cache)
+    }
+    let built = cache.get(cacheKey)
     if (!built) {
-      built = buildSearchArtifacts({
+      built = buildSearchArtifacts(input.searchOptions?.(base, cleanUrls) ?? {
         docsRoot: input.docsRoot,
         allGroups: input.allGroups.map((g) => {
           const match = input.groups.find((x) => x.id === g.id)
@@ -201,7 +206,7 @@ export function devTierResponse(runtime: AccessRuntime, input: ApplyAccessInput,
         cleanUrls,
         accessPlan: runtime.plan,
       })
-      searchBuildCache.set(cacheKey, built)
+      cache.set(cacheKey, built)
     }
     const relKey = `${tierBasePath(tier).slice(1)}/${rest}`
     const payload = built.artifacts.get(relKey)
@@ -296,12 +301,15 @@ export function accessDevPlugin(runtime: AccessRuntime, input: ApplyAccessInput)
     },
     configureServer(server) {
       const docsRoot = path.resolve(input.docsRoot)
-      const onMd = (f: string) => {
-        if (f.endsWith('.md') && path.resolve(f).startsWith(docsRoot)) invalidateAccessSearchCache()
+      const metadataFile = input.searchMetadataFile ? path.resolve(input.searchMetadataFile) : undefined
+      if (metadataFile) server.watcher.add(metadataFile)
+      const onSearchSource = (f: string) => {
+        const absPath = path.resolve(f)
+        if (absPath === metadataFile || (f.endsWith('.md') && absPath.startsWith(docsRoot))) invalidateAccessSearchCache()
       }
-      server.watcher.on('add', onMd)
-      server.watcher.on('change', onMd)
-      server.watcher.on('unlink', onMd)
+      server.watcher.on('add', onSearchSource)
+      server.watcher.on('change', onSearchSource)
+      server.watcher.on('unlink', onSearchSource)
 
       const handler: Connect.NextHandleFunction = (req, res, next) => {
         const base = resolved?.base ?? '/'

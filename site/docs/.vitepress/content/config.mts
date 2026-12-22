@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import { LectureConfigError, validateLectureConfig } from '../lecture-config.mts'
 import type { LectureConfig } from '../lecture-config.mts'
 import { AccessConfigError, validateAccessConfig } from '../access/tiers.ts'
-import { resolveContent, type ContentPaths, type ResolveContentOptions } from './paths.mts'
+import { assertReadableContentRoot, resolveContent, type ContentPaths, type ResolveContentOptions } from './paths.mts'
 import { loadTsModuleSync } from './ts-loader.mts'
 
 export interface LoadedLectureConfig {
@@ -28,6 +28,7 @@ export function stripJsonCommentsAndBom(raw: string): string {
 }
 
 export function resolveSiteConfigFile(paths: ContentPaths = resolveContent()): { file: string; source: 'content' | 'default' } {
+  assertReadableContentRoot(paths)
   if (paths.mode === 'content' && fs.existsSync(paths.siteConfig)) {
     return { file: paths.siteConfig, source: 'content' }
   }

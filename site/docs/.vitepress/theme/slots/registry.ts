@@ -197,6 +197,7 @@ export interface GroupMapLecture {
   /** Two digits. */
   number: string
   title: string
+  titleLang?: string
   /** Page to open, site base included: the component puts it in `href`; the engine opens it itself on a plain click (the map is `vp-raw`). */
   href: string
   status: AtlasStatus
@@ -211,6 +212,7 @@ export interface GroupMapCategory {
   /** Index of the lane; the button carries `data-lane="<index>"`. */
   index: number
   name: string
+  lang?: string
   read: number
   total: number
 }
@@ -333,6 +335,8 @@ export interface CanvasEdgeProps {
 export interface LectureTitleLink {
   label: string
   href: string
+  titleLang?: string
+  originalLabel?: string
 }
 
 /** `LectureTitleBlock` v1: lecture page header card + spec table above `.vp-doc` (spec board §06). */
@@ -416,6 +420,7 @@ export interface SearchHitView {
   titleParts: readonly SearchHighlightPart[]
   crumbParts: readonly SearchHighlightPart[]
   snippetParts: readonly SearchHighlightPart[]
+  untranslatedLabel?: string
   status: 'not_started' | 'in_progress' | 'completed'
   statusLabel: string
 }
@@ -479,6 +484,8 @@ export interface CourseMenuLectureView {
   id: string
   no: string
   title: string
+  titleLang?: string
+  originalLabel?: string
   href: string
   status: 'read' | 'reading' | 'unread'
   isCurrent: boolean

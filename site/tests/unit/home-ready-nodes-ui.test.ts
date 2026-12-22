@@ -399,7 +399,7 @@ describe('HomeReadyNodes.vue: clickable links, metadata, i18n, and empty states'
           'G05',
           [
             lec('g05', 1, { title: 'MOSFET Basics', link: '/g05/L01', diff: 1 }),
-            lec('g05', 2, { title: 'Small-Signal Model', link: '/g05/L02', diff: 2, min: 18 }),
+            lec('g05', 2, { title: 'Small-Signal Model', titleLang: 'en', link: '/g05/L02', diff: 2, min: 18, untranslated: true }),
             lec('g05', 3, { title: 'Op-Amp Stage', link: '/g05/L03', diff: 3 }),
             lec('g05', 4, { title: 'Feedback Loop', link: '/g05/L04', diff: 4 }),
           ],
@@ -408,7 +408,7 @@ describe('HomeReadyNodes.vue: clickable links, metadata, i18n, and empty states'
         grp(
           'G06',
           [
-            lec('g06', 1, { title: 'Bode Plots', link: '/g06/L01', diff: 3, min: 0, untranslated: true }),
+            lec('g06', 1, { title: '波特图', link: '/g06/L01', diff: 3, min: 0, untranslated: true }),
             lec('g06', 2, { title: 'Nyquist', link: '/g06/L02', diff: 5 }),
           ],
           { catSlot: 3 },
@@ -437,7 +437,7 @@ describe('HomeReadyNodes.vue: clickable links, metadata, i18n, and empty states'
     expect(c1.attributes('style')).toContain('--c: var(--lec-cat-6)')
     expect(c1.attributes('aria-label')).toBeUndefined()
     expect(c1.find('.hrn-card-title').text()).toBe('Small-Signal Model')
-    expect(c1.find('.hrn-card-title').attributes('lang')).toBeUndefined()
+    expect(c1.find('.hrn-card-title').attributes('lang')).toBe('en')
     expect(c1.find('.hrn-card-code').text()).toBe('G05 · L02')
     expect(c1.find('.hrn-card-min').text()).toBe(zhCN['home.ready.minutes'].replace('{n}', '18'))
     expect(c1.find('.hrn-card-pre').text()).toBe(zhCN['home.ready.preDone'].replace('{n}', '1'))
@@ -459,6 +459,7 @@ describe('HomeReadyNodes.vue: clickable links, metadata, i18n, and empty states'
     expect(c2.find('.hrn-card-pre').text()).toBe(en['home.ready.noPre'])
     expect(c1.find('.hrn-card-min').text()).toBe(en['home.ready.minutes'].replace('{n}', '18'))
     expect(c1.attributes('aria-label')).toBeUndefined()
+    expect(c1.attributes('title')).toBe(en['group.badge.original'].replace('{root}', en['lang.label.zhCN']))
     wrapper.unmount()
   })
 

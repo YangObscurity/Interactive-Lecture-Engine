@@ -23,6 +23,8 @@ import {
 import { computeMathRangesInBody, findAllConceptLinksInMarkdown } from './sourceRewriter.ts'
 
 import { NAME_NOISE, normalizeConceptName } from './names.ts'
+import type { I18nLectureMeta } from '../i18n/data.ts'
+import type { LangCode } from '../i18n/langs.ts'
 
 // ---- names -------------------------------------------------------------------------------------------------------
 
@@ -396,6 +398,14 @@ export interface PanelLecture {
   id: string
   title: string
   count: number
+  titleLang?: LangCode
+  untranslated?: true
+}
+
+interface ConceptPanelLocale {
+  rootLang: LangCode
+  translations?: Readonly<Record<string, { link: string; title: string }>>
+  lectureMeta?: I18nLectureMeta
 }
 
 /** `frontmatter.conceptPanels` of a concept page: three lists, each omitted (empty) when there is nothing to show. */
@@ -405,7 +415,7 @@ export interface ConceptPanels {
   lectures: PanelLecture[]
 }
 
-export function conceptPanelsOf(graph: ConceptGraph, slug: string, pageTier: string): ConceptPanels {
+export function conceptPanelsOf(graph: ConceptGraph, slug: string, pageTier: string, locale?: ConceptPanelLocale): ConceptPanels {
   const hood = neighbourhoodOf(graph, slug, pageTier)
   const item = (s: string): PanelConcept => {
     const n = graph.nodes.get(s) as GraphNode
@@ -414,6 +424,16 @@ export function conceptPanelsOf(graph: ConceptGraph, slug: string, pageTier: str
   return {
     related: hood.roles.map((g) => ({ role: g.role, items: g.slugs.map(item) })),
     backlinks: hood.backlinks.map(item),
-    lectures: hood.lectures.map((l) => ({ route: l.route, id: l.id, title: l.title, count: l.count })),
+    lectures: hood.lectures.map((l) => {
+      const base = { route: l.route, id: l.id, title: l.title, count: l.count }
+      if (!locale) return base
+      const page = locale.translations?.[l.route]
+      const localizedTitle = page?.title || locale.lectureMeta?.[l.route]?.title
+      return {
+        ...base,
+        ...(page ? { route: page.link } : { untranslated: true as const }),
+        ...(localizedTitle ? { title: localizedTitle } : { titleLang: locale.rootLang }),
+      }
+    }),
   }
 }

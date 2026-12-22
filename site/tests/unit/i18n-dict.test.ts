@@ -12,6 +12,7 @@ import {
   localeKeyOf,
   normalizeLang,
   pickLocalized,
+  pickLocalizedArray,
   registerMessages,
   translate,
   type LangCode,
@@ -112,6 +113,26 @@ describe('pickLocalized', () => {
   it('tolerates a missing object or field', () => {
     expect(pickLocalized(undefined, 'en', 'title')).toBe('')
     expect(pickLocalized({}, 'en', 'title')).toBe('')
+  })
+
+  it('falls back from a whitespace-only localized category', () => {
+    expect(pickLocalized({ category: '基础', i18n: { en: { category: '   ' } } }, 'en', 'category')).toBe('基础')
+  })
+})
+
+describe('pickLocalizedArray', () => {
+  it('returns a copy of complete localized tags, with independent root fallback', () => {
+    const group = { tags: ['电路'], i18n: { en: { tags: ['Circuits'] } } }
+    const selected = pickLocalizedArray(group, 'en', 'tags')
+    selected.push('Ohm')
+    expect(group.i18n.en.tags).toEqual(['Circuits'])
+    expect(pickLocalizedArray(group, 'zh-CN', 'tags')).toEqual(['电路'])
+    for (const tags of [[], ['Circuits', ' '], [6], 'Circuits', new Array(1)]) {
+      const fallback = pickLocalizedArray({ tags: group.tags, i18n: { en: { tags } } }, 'en', 'tags')
+      expect(fallback).toEqual(['电路'])
+      expect(fallback).not.toBe(group.tags)
+    }
+    expect(pickLocalizedArray({}, 'en', 'tags')).toEqual([])
   })
 })
 

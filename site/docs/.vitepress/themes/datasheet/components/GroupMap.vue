@@ -14,6 +14,7 @@ interface Lecture {
   n: number
   number: string
   title: string
+  titleLang?: string
   href: string
   status: 'read' | 'reading' | 'unread'
   ready: boolean
@@ -74,10 +75,10 @@ const geo = computed(() => {
           :aria-label="p.lecture.label"
         >
           <template v-if="p.left">
-            <span class="pname" :title="p.lecture.title">{{ p.lecture.title }}</span><span class="leg"><em>{{ p.lecture.number }}</em></span>
+            <span class="pname" :title="p.lecture.label" :lang="p.lecture.titleLang">{{ p.lecture.title }}</span><span class="leg"><em>{{ p.lecture.number }}</em></span>
           </template>
           <template v-else>
-            <span class="leg"><em>{{ p.lecture.number }}</em></span><span class="pname" :title="p.lecture.title">{{ p.lecture.title }}</span>
+            <span class="leg"><em>{{ p.lecture.number }}</em></span><span class="pname" :title="p.lecture.label" :lang="p.lecture.titleLang">{{ p.lecture.title }}</span>
           </template>
         </a>
       </div>

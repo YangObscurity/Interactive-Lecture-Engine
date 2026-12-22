@@ -30,6 +30,7 @@ export interface ClientTitleDoc {
   aliasesLower: string[]
   conceptGroups: string[]
   isConcept: boolean
+  untranslated?: true
   headings: Array<{
     anchor: string
     text: string
@@ -253,7 +254,8 @@ export interface SearchEngineOptions {
     groupCount: (n: number) => string
     groupSite: string
     groupConcepts?: string
-    conceptBadge?: string
+    conceptBadge?: SearchLabelValue
+    untranslated?: () => string
     loadingBar: (loadedMb: string, totalMb: string) => string
     loadingIdle: (loadedMb: string, totalMb: string) => string
     loadingTitles?: SearchLabelValue
@@ -496,7 +498,7 @@ export class LectureSearchEngine {
     }
 
     for (const row of payload.pages) {
-      const [groupIdx, lectureNo, code, url, fullTitle, compactHeadings, rawAliases, rawConceptGroups] = row
+      const [groupIdx, lectureNo, code, url, fullTitle, compactHeadings, rawAliases, rawConceptGroups, untranslated] = row
       const grp = localGroups[groupIdx] ?? { id: 'SITE', dir: '', title: 'Site', catSlot: 1 }
       if (st.docsByUrl.has(url)) continue
 
@@ -537,6 +539,7 @@ export class LectureSearchEngine {
         aliasesLower,
         conceptGroups,
         isConcept,
+        ...(untranslated === true ? { untranslated: true as const } : {}),
         headings,
       }
       st.docsByUrl.set(url, doc)
@@ -1346,7 +1349,7 @@ export class LectureSearchEngine {
       const doc = st.docsByUrl.get(c.href.split('#', 1)[0] ?? c.href)
       const status = doc?.lectureId ? this.opts.statusOf(doc.lectureId) : 'not_started'
       const noLabel = doc?.isConcept
-        ? (this.opts.labels.conceptBadge ?? doc.groupTitle)
+        ? (resolveDynamicLabel(this.opts.labels.conceptBadge) || doc.groupTitle)
         : c.lectureNo !== null
           ? this.opts.labels.lectureNo(c.lectureNo)
           : c.code || c.groupId
@@ -1364,6 +1367,7 @@ export class LectureSearchEngine {
         snippetParts: splitHighlightParts(snippetRaw, highlightTerms),
         status,
         statusLabel: this.opts.labels.statusLabel(status),
+        ...(doc?.untranslated && this.opts.labels.untranslated ? { untranslatedLabel: this.opts.labels.untranslated() } : {}),
       })
     }
 

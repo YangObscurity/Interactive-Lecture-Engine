@@ -1063,17 +1063,15 @@ onUnmounted(() => {
   gap: 6px;
 }
 
-.rs-pill {
+.rs-pill,
+.rs-step-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 4px var(--lec-space-3);
   border-radius: var(--lec-radius-1);
   border: 1px solid var(--lec-border);
   background: var(--lec-surface);
   color: var(--lec-text);
-  font-size: 13px;
-  line-height: normal;
   cursor: pointer;
   transition:
     border-color var(--lec-dur-instant) var(--lec-ease-out),
@@ -1081,7 +1079,20 @@ onUnmounted(() => {
     color var(--lec-dur-instant) var(--lec-ease-out);
 }
 
-.rs-pill:disabled {
+.rs-pill {
+  padding: 4px var(--lec-space-3);
+  font-size: 13px;
+  line-height: normal;
+}
+
+[data-lec-theme='reader'] .rs-pill {
+  /* The Reader row is 27px including its padding and borders. */
+  line-height: 17px;
+  white-space: normal;
+}
+
+.rs-pill:disabled,
+.rs-step-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -1100,26 +1111,9 @@ onUnmounted(() => {
 }
 
 .rs-step-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 26px;
   height: 24px;
-  border: 1px solid var(--lec-border);
-  border-radius: var(--lec-radius-1);
-  background: var(--lec-surface);
-  color: var(--lec-text);
   font-size: 14px;
-  cursor: pointer;
-  transition:
-    border-color var(--lec-dur-instant) var(--lec-ease-out),
-    background-color var(--lec-dur-instant) var(--lec-ease-out),
-    color var(--lec-dur-instant) var(--lec-ease-out);
-}
-
-.rs-step-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .rs-step-val {
@@ -1184,18 +1178,22 @@ onUnmounted(() => {
   color: var(--lec-text);
 }
 
-.rs-switch {
+.rs-switch,
+.rs-check-row input[type='checkbox'] {
   appearance: none;
   -webkit-appearance: none;
-  position: relative;
   flex: none;
-  width: 36px;
-  height: 20px;
   margin: 0;
-  border-radius: 999px;
   border: 1.5px solid var(--lec-border);
   background: var(--lec-surface);
   cursor: pointer;
+}
+
+.rs-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
   transition:
     background-color var(--lec-dur-fast) var(--lec-ease-out),
     border-color var(--lec-dur-fast) var(--lec-ease-out);
@@ -1215,11 +1213,13 @@ onUnmounted(() => {
     background-color var(--lec-dur-fast) var(--lec-ease-out);
 }
 
-.rs-switch:hover {
+.rs-switch:hover,
+.rs-check-row input[type='checkbox']:hover {
   border-color: var(--lec-accent);
 }
 
-.rs-switch:checked {
+.rs-switch:checked,
+.rs-check-row input[type='checkbox']:checked {
   background: var(--lec-accent);
   border-color: var(--lec-accent);
 }
@@ -1229,7 +1229,8 @@ onUnmounted(() => {
   background: var(--lec-on-accent);
 }
 
-.rs-switch:focus-visible {
+.rs-switch:focus-visible,
+.rs-check-row input[type='checkbox']:focus-visible {
   outline: var(--lec-line-heavy, 2px) solid var(--lec-accent);
   outline-offset: 2px;
 }
@@ -1243,7 +1244,8 @@ onUnmounted(() => {
   background: var(--lec-text);
 }
 
-[data-lec-theme='datasheet'] .rs-switch:checked {
+[data-lec-theme='datasheet'] .rs-switch:checked,
+[data-lec-theme='datasheet'] .rs-check-row input[type='checkbox']:checked {
   border-color: var(--lec-accent);
 }
 
@@ -1261,30 +1263,14 @@ onUnmounted(() => {
 }
 
 .rs-check-row input[type='checkbox'] {
-  appearance: none;
-  -webkit-appearance: none;
-  flex: none;
   width: 16px;
   height: 16px;
-  margin: 0;
-  border: 1.5px solid var(--lec-border);
   border-radius: var(--lec-radius-1, 2px);
-  background: var(--lec-surface);
   display: inline-grid;
   place-content: center;
-  cursor: pointer;
   transition:
     background-color var(--lec-dur-instant) var(--lec-ease-out),
     border-color var(--lec-dur-instant) var(--lec-ease-out);
-}
-
-.rs-check-row input[type='checkbox']:hover {
-  border-color: var(--lec-accent);
-}
-
-.rs-check-row input[type='checkbox']:checked {
-  background: var(--lec-accent);
-  border-color: var(--lec-accent);
 }
 
 .rs-check-row input[type='checkbox']:checked::after {
@@ -1297,18 +1283,9 @@ onUnmounted(() => {
   margin-top: -2px;
 }
 
-.rs-check-row input[type='checkbox']:focus-visible {
-  outline: var(--lec-line-heavy, 2px) solid var(--lec-accent);
-  outline-offset: 2px;
-}
-
 [data-lec-theme='datasheet'] .rs-check-row input[type='checkbox'] {
   border-radius: var(--lec-status-radius, 1px);
   border-color: var(--lec-text);
-}
-
-[data-lec-theme='datasheet'] .rs-check-row input[type='checkbox']:checked {
-  border-color: var(--lec-accent);
 }
 
 .rs-hidden-input {

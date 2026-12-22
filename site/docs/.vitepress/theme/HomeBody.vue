@@ -30,9 +30,9 @@ import { useProgress } from './progress/useProgress'
 import { lectureOfPath } from '../curriculum/data.ts'
 import { useT } from '../i18n/useT.ts'
 import { localePrefix, localizedLecture } from './core/langLinks'
-import { pickLocalized, pickSiteText } from '../i18n/index.ts'
+import { getRootLang, langLabel, pickLocalized, pickLocalizedArray, pickSiteText } from '../i18n/index.ts'
 import { useAccess } from './access/useAccess'
-import type { GroupI18n, I18nPages } from '../i18n/data.ts'
+import type { GroupI18n, I18nLectureMeta, I18nPages } from '../i18n/data.ts'
 
 type Lecture = { n: number; text: string; link: string }
 type Group = {
@@ -64,7 +64,7 @@ const totals = computed(() => ((theme.value as any).totals as { lectures: number
   lectures: groups.value.reduce((acc, g) => acc + (g.lectureCount || g.lectures?.length || 0), 0),
   charts: groups.value.reduce((acc, g) => acc + (g.chartCount || 0), 0)
 })
-const groupText = (g: Group, field: 'title' | 'tagline' | 'summary') => pickLocalized(g, lang.value, field)
+const groupText = (g: Group, field: 'title' | 'tagline' | 'summary' | 'category') => pickLocalized(g, lang.value, field)
 
 // 站点文案单一真源：siteMeta（来自 site-texts.json）；空值就是空（英文空字段不回落中文），空的行不渲染
 const heroSiteName = computed(() => pickSiteText(siteMeta.value, lang.value, 'name'))
@@ -133,8 +133,11 @@ onBeforeUnmount(() => {
 const localeKey = computed(() => (localeIndex.value === 'root' ? '' : localeIndex.value))
 const prefix = computed(() => localePrefix(localeKey.value))
 const i18nPages = computed(() => ((theme.value as { i18nPages?: I18nPages }).i18nPages) || {})
+const i18nLectureMeta = computed(() => (theme.value as { i18nLectureMeta?: I18nLectureMeta }).i18nLectureMeta)
+const rootLang = getRootLang()
 const groupHref = (g: Group) => withBase(`${prefix.value}/${g.dir}/`)
-const lectureTitle = (l: Lecture | undefined) => (l ? localizedLecture(l.link, l.text, localeKey.value, i18nPages.value).title : '')
+const lectureLink = (path: string, title: string) =>
+  localizedLecture(path, title, localeKey.value, i18nPages.value, i18nLectureMeta.value, rootLang)
 
 // group cards (slot GroupCard): fields of the group, the status of each lecture, where to go on
 type CardLecture = { id: string; n: number; title: string }
@@ -142,7 +145,7 @@ const curGroups = computed(() => new Map((curData.value?.groups ?? []).map((g) =
 function cardLectures(g: Group): CardLecture[] {
   const cg = curGroups.value.get(g.id)
   if (cg) return cg.lectures.map((l) => ({ id: l.id, n: l.n, title: l.title }))
-  return g.lectures.map((l) => ({ id: lectureOfPath(l.link)?.id ?? '', n: l.n, title: lectureTitle(l) }))
+  return g.lectures.map((l) => ({ id: lectureOfPath(l.link)?.id ?? '', n: l.n, title: lectureLink(l.link, l.text).title }))
 }
 const cards = computed<Array<{ key: string; props: GroupCardProps }>>(() =>
   groups.value.map((g) => {
@@ -165,12 +168,12 @@ const cards = computed<Array<{ key: string; props: GroupCardProps }>>(() =>
       props: {
         id: g.id,
         href: groupHref(g),
-        category: cg?.category ?? '',
+        category: cg?.category || groupText(g, 'category'),
         slot: cg?.catSlot ?? g.catSlot ?? 1,
         title: groupText(g, 'title'),
         tagline: groupText(g, 'tagline'),
         summary: groupText(g, 'summary'),
-        tags: g.tags ?? [],
+        tags: pickLocalizedArray(g, lang.value, 'tags'),
         total: lecs.length,
         read,
         reading,
@@ -208,8 +211,8 @@ const notionNodeTotal = ref(0)
 const recent = ref<Recent[]>([])
 const recentView = computed(() =>
   recent.value.map((r) => {
-    const v = localizedLecture(r.path, r.title, localeKey.value, i18nPages.value)
-    return { ...r, href: withBase(v.path), title: v.title }
+    const v = lectureLink(r.path, r.title)
+    return { ...r, href: withBase(v.path), title: v.title, titleLang: v.titleLang, original: v.translated ? undefined : t('group.badge.original', { root: langLabel(lang.value, rootLang) }) }
   })
 )
 const homeReady = ref(false)
@@ -341,9 +344,9 @@ watch(access.version, (v) => {
         <h2 class="hb-h2">{{ t('home.recent.title') }}</h2>
       </div>
       <div class="hb-recent">
-        <a v-for="r in recentView" :key="r.path" class="hb-rc" :href="r.href">
+        <a v-for="r in recentView" :key="r.path" class="hb-rc" :href="r.href" :title="r.original">
           <span class="hb-rc-g">{{ r.group.toUpperCase() }}</span>
-          <span class="hb-rc-t">{{ r.title }}</span>
+          <span class="hb-rc-t" :lang="r.titleLang">{{ r.title }}</span>
           <span class="hb-rc-bar"><i :style="{ width: Math.round(r.pct * 100) + '%' }"></i></span>
           <span class="hb-rc-n">{{ Math.round(r.pct * 100) }}%</span>
         </a>

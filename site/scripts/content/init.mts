@@ -1,6 +1,7 @@
 /**
  * scripts/content/init.mts — `npm run init`: create a new content folder from `templates/content/`.
- * Target: LECTURE_CONTENT_DIR when set, else <repo>/content. Refuses when the target already holds anything.
+ * Target: CONTENT_DIR (legacy alias LECTURE_CONTENT_DIR) when set, else <repo>/user-content.
+ * Refuses when the target already holds anything or an explicit empty setting disables authoring.
  */
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'

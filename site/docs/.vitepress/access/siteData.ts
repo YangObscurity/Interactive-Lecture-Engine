@@ -15,7 +15,7 @@
  *                                             sidebar column from the first (server) render and does not jump
  *                                             sideways when the slice arrives. The placeholder carries only the
  *                                             folder path, which page ids and chunk names already reveal.
- *   <locale>.i18nPages                        the entries whose root path is below a group folder
+ *   <locale>.i18nPages / i18nLectureMeta       entries whose root path is below a group folder
  * where <locale> is `root` (top-level `themeConfig`) or a locale key (`locales.<key>.themeConfig`).
  *
  * Positions: an entry of an ordered list (groups, dropdown items) is stored as `{ order, inlineBefore, value }`:
@@ -59,7 +59,10 @@ export interface LocaleSlice {
   nav: Placed[]
   sidebar: Rec
   i18nPages: Rec
+  i18nLectureMeta?: Rec
 }
+
+const LOCALIZED_LECTURE_MAPS = ['i18nPages', 'i18nLectureMeta'] as const
 
 /** The content of `/_access/<tier>/site-data.json`. */
 export interface TierSlice {
@@ -85,7 +88,10 @@ export function isTierSlice(v: unknown): v is TierSlice {
   if (!isRec(v) || v.version !== 1 || typeof v.tier !== 'string' || !Array.isArray(v.groups) || !isRec(v.locales) || !isRec(v.totals)) return false
   const placed = (x: unknown): boolean => isRec(x) && typeof x.order === 'number' && typeof x.inlineBefore === 'number' && 'value' in x
   if (!v.groups.every(placed)) return false
-  return Object.values(v.locales).every((l) => isRec(l) && Array.isArray(l.nav) && l.nav.every(placed) && isRec(l.sidebar) && isRec(l.i18nPages))
+  return Object.values(v.locales).every((l) =>
+    isRec(l) && Array.isArray(l.nav) && l.nav.every(placed) && isRec(l.sidebar) && isRec(l.i18nPages) &&
+    (l.i18nLectureMeta === undefined || isRec(l.i18nLectureMeta)),
+  )
 }
 
 /** The `themeConfig` of a locale bucket: `root` is the top level, others live under `locales.<key>.themeConfig`. */
@@ -209,16 +215,18 @@ export function splitSiteData(site: SiteLike, options: SplitOptions): SplitResul
       next.sidebar = keep
     }
 
-    // i18nPages: root paths below a group folder
-    if (isRec(theme.i18nPages)) {
+    // Both locale maps use root paths below a group folder.
+    for (const field of LOCALIZED_LECTURE_MAPS) {
+      const entries = theme[field]
+      if (!isRec(entries)) continue
       const keep: Rec = {}
-      for (const [key, value] of Object.entries(theme.i18nPages)) {
+      for (const [key, value] of Object.entries(entries)) {
         const owner = ownerOfPath(key, options.groups, [])
         const tier = owner ? restricted(owner.groupId) : null
         if (!tier) keep[key] = value
-        else localeSlice(tier, bucket).i18nPages[key] = value
+        else (localeSlice(tier, bucket)[field] ??= {})[key] = value
       }
-      next.i18nPages = keep
+      next[field] = keep
     }
     out = withTheme(out, bucket, next)
   }
@@ -271,7 +279,9 @@ export function mergeSiteData(site: SiteLike, slices: readonly TierSlice[]): Sit
       next.nav = nav.map((n, i) => (i === di ? { ...dropdown, items: insertPlaced(dropdown.items as unknown[], parts.flatMap((p) => p.nav)) } : n))
     }
     if (isRec(theme.sidebar)) next.sidebar = Object.assign({}, theme.sidebar, ...parts.map((p) => p.sidebar))
-    if (isRec(theme.i18nPages)) next.i18nPages = Object.assign({}, theme.i18nPages, ...parts.map((p) => p.i18nPages))
+    for (const field of LOCALIZED_LECTURE_MAPS) {
+      if (isRec(theme[field])) next[field] = Object.assign({}, theme[field], ...parts.map((p) => p[field]))
+    }
     out = withTheme(out, bucket, next)
   }
   return out

@@ -9,6 +9,7 @@ import path from 'node:path'
 import { scanTranslations } from '../i18n/scan.mts'
 import { translate, localeKeyOf } from '../i18n/index.ts'
 import type { LangCode } from '../i18n/langs.ts'
+import { lectureMetaForLang, readLecturesI18nFile } from '../i18n/lectures.mts'
 import type { GroupMetaLike } from '../groups-source.mts'
 import { groupSlots } from '../theme/tokens/categories.ts'
 import { buildCurriculum } from './data.ts'
@@ -22,6 +23,8 @@ export interface DiskInput {
   graphFile: string
   /** site/data/graph-notion.json (P4a WP-H3: Notion 说明 / 难度 / 预估 / 链接 per graph node). Optional; a missing file means no such fields. */
   notionFile?: string
+  /** Optional localized lecture titles (`lectures-i18n.json`). */
+  lecturesI18nFile?: string
   /** Every course group of groups.mts, built or not, in declaration order (the colour slots are assigned over all of them). */
   allGroups: readonly GroupMetaLike[]
   /** Ids of the groups that are part of this build. */
@@ -87,6 +90,7 @@ export function buildCurriculumFromDisk(input: DiskInput): CurriculumBuild {
   }))
   const keys = input.otherLangs.map(localeKeyOf)
   const scan = scanTranslations(input.docsRoot, keys)
+  const lectureMetadata = readLecturesI18nFile(input.lecturesI18nFile)
   return buildCurriculum({
     groups,
     notBuiltDirs: input.allGroups.filter((g) => !kept.has(g.id)).map((g) => g.dir),
@@ -94,7 +98,9 @@ export function buildCurriculumFromDisk(input: DiskInput): CurriculumBuild {
     notion: readNotionFile(input.notionFile),
     locales: [
       { key: 'root', lang: input.rootLang },
-      ...input.otherLangs.map((lang) => ({ key: localeKeyOf(lang), lang, translations: scan[localeKeyOf(lang)] ?? {} })),
+      ...input.otherLangs.map((lang) => ({
+        key: localeKeyOf(lang), lang, translations: scan[localeKeyOf(lang)], lectureMeta: lectureMetaForLang(lectureMetadata, lang),
+      })),
     ],
     slotOf: (id) => slots.get(id) ?? 1,
     fallbackTitle: (lang, n) => translate(lang, 'lecture.fallbackTitle', { n }, input.rootLang),

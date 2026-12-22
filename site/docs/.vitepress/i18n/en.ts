@@ -919,7 +919,7 @@ export const en: CoreMessages = {
   'ai.conceptGenerateBtn': 'Generate Draft',
   'ai.conceptInstructionLabel': 'Revision instructions (optional)',
   'ai.conceptInstructionPlaceholder': 'e.g. Clarify boundary conditions while keeping lecture sources',
-  'ai.conceptSchemaInvalid': '格式不符，未写入',
+  'ai.conceptSchemaInvalid': 'The format is invalid. Nothing was saved.',
   'ai.toolCallRunning': 'Looking up · {name}',
   'ai.toolCallDone': 'Done · {name}',
   'ai.toolCallError': 'Unavailable · {name}',

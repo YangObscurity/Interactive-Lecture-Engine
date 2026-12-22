@@ -165,7 +165,7 @@ describe('V/content/paths.mts root resolution', () => {
     expect(demo.demo).toBe(true)
     expect(demo.root).toBe(demoDir)
     expect(demo.lecturesDir).toBe(path.join(demoDir, 'lectures'))
-    expect(demo.initTarget).toBe(path.join(repoInPlace, 'content'))
+    expect(demo.initTarget).toBe(path.join(repoInPlace, 'user-content'))
     expect(demo.ignoredContentDir).toBe(path.join(repoInPlace, 'content'))
     expect(resolveContent({ repoRoot: repoInPlace, env: { LECTURE_DEMO: '0' } }).mode).toBe('in-place')
     // a real content root and LECTURE_CONTENT_DIR both win over the demo
@@ -176,17 +176,31 @@ describe('V/content/paths.mts root resolution', () => {
     expect(own.demo).toBeUndefined()
   })
 
-  it('current repository resolves by its own layout (content mode once content/ is a content root, S2)', () => {
-    const paths = resolveContent({ env: {} })
-    const contentDir = path.join(REPO_ROOT, 'content')
-    const isContent = ['site.config.ts', 'groups.ts'].some((m) => fs.existsSync(path.join(contentDir, m)))
-    // S6: without content of its own the repository shows the engine's demo content (templates/demo-content)
-    const demoDir = path.join(REPO_ROOT, 'templates', 'demo-content')
-    const isDemo = !isContent && fs.existsSync(path.join(demoDir, 'groups.ts'))
-    expect(paths.mode).toBe(isContent || isDemo ? 'content' : 'in-place')
-    expect(paths.repoRoot).toBe(REPO_ROOT)
-    expect(paths.ignoredContentDir).toBeNull()
-    const base = isContent ? contentDir : isDemo ? demoDir : SITE_DIR
+  it.each(['empty', 'legacy', 'owner', 'user-content'] as const)('resolves the %s repository layout using an isolated fixture', (layout) => {
+    const repo = makeTempRepo({ withContentDir: layout === 'owner' || layout === 'user-content', withLegacyDocsOnly: layout === 'legacy' })
+    const contentDir = path.join(repo, 'content')
+    const userContentDir = path.join(repo, 'user-content')
+    const demoDir = path.join(repo, 'templates', 'demo-content')
+    fs.mkdirSync(demoDir, { recursive: true })
+    fs.writeFileSync(path.join(demoDir, 'groups.ts'), 'export const GROUPS = []\n', 'utf8')
+    if (layout === 'legacy') {
+      fs.mkdirSync(path.join(contentDir, 'lectures', 'private'), { recursive: true })
+      fs.writeFileSync(path.join(contentDir, 'lectures', 'private', 'L01.md'), '# Synthetic legacy fixture\n', 'utf8')
+    } else if (layout === 'owner' || layout === 'user-content') {
+      fs.writeFileSync(path.join(contentDir, 'site.config.ts'), 'export default { theme: "reader" }\n', 'utf8')
+    }
+    if (layout === 'user-content') {
+      fs.mkdirSync(userContentDir, { recursive: true })
+      fs.writeFileSync(path.join(userContentDir, 'groups.ts'), 'export const GROUPS = []\n', 'utf8')
+      fs.writeFileSync(path.join(userContentDir, 'site.config.ts'), 'export default { theme: "reader" }\n', 'utf8')
+    }
+    const paths = resolveContent({ repoRoot: repo, env: {} })
+    const base = layout === 'user-content' ? userContentDir : layout === 'owner' ? contentDir : demoDir
+    expect(paths.mode).toBe('content')
+    expect(paths.repoRoot).toBe(repo)
+    expect(paths.root).toBe(base)
+    expect(paths.demo).toBe(layout === 'owner' || layout === 'user-content' ? undefined : true)
+    expect(paths.ignoredContentDir).toBe(layout === 'legacy' ? contentDir : null)
     expect(paths.siteTexts).toBe(path.join(base, 'site-texts.json'))
     expect(paths.promptsFile).toBe(path.join(base, 'prompts', 'companion.json'))
   })
@@ -313,6 +327,15 @@ describe('groups-source.mts candidate order', () => {
 })
 
 describe('doctor and config:check report active site config file', () => {
+  beforeEach(() => {
+    // These cases select a known config; the outer CI/developer content root is not their fixture.
+    vi.stubEnv('CONTENT_DIR', undefined)
+    vi.stubEnv('LECTURE_CONTENT_DIR', FIXTURE_DEMO_DIR)
+    vi.stubEnv('LECTURE_DEMO', '0')
+  })
+
+  afterEach(() => vi.unstubAllEnvs())
+
   it('doctor embeds active siteConfigFile in report and formatted text', async () => {
     const fakeEnv: Record<string, string> = {}
     for (const s of SETTINGS.filter((x) => x.kind === 'secret')) {
@@ -323,7 +346,7 @@ describe('doctor and config:check report active site config file', () => {
       probe: false,
       probeRunner: async () => ({ reachable: true }),
     })
-    expect(report.siteConfigFile).toBe(resolveContent({ env: {} }).siteConfig)
+    expect(report.siteConfigFile).toBe(path.join(FIXTURE_DEMO_DIR, 'site.config.ts'))
     expect(formatDoctorText(report)).toContain(report.siteConfigFile)
   })
 

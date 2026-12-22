@@ -289,10 +289,11 @@ describe('buildCurriculum: groups, languages', () => {
     expect(a?.lectures).toEqual([
       { id: 'a-l01', n: 1, title: 'First', link: '/en/a/L01' },
       { id: 'a-l02', n: 2, title: 'Lecture 2', link: '/en/a/L02' },
-      { id: 'a-l03', n: 3, title: 'a title 3', link: '/a/L03', untranslated: true },
+      { id: 'a-l03', n: 3, title: 'a title 3', titleLang: 'zh-CN', link: '/a/L03', untranslated: true },
     ])
     expect(en?.groups[1]?.title).toBe('B 标题')
     expect(en?.groups[1]?.category).toBe('软件')
+    expect(en?.groups[1]?.categoryLang).toBe('zh-CN')
     expect(en?.groups[1]?.lectures.every((l) => l.untranslated === true && l.link.startsWith('/b/'))).toBe(true)
     // the lecture ids, order and colour slots do not depend on the language
     expect(en?.groups.map((g) => [g.id, g.catSlot, g.lectures.map((l) => l.id)])).toEqual(buildCurriculum(input(groups, { locales })).byLocale.root?.groups.map((g) => [g.id, g.catSlot, g.lectures.map((l) => l.id)]))

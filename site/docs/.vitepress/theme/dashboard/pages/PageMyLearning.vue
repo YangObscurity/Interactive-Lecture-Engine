@@ -6,13 +6,13 @@
 import { onMounted, ref } from 'vue'
 import { useT } from '../../../i18n/useT.ts'
 import {
-  ApiHttpError,
   deleteMyAiSession,
   downloadMyExport,
   fetchMyOverview,
   type MyOverview,
 } from '../../api/auth'
 import { shortDateTime } from '../dashboardData'
+import { authErrorKey } from '../authError'
 
 const { t } = useT()
 
@@ -25,9 +25,7 @@ const pendingDeleteId = ref<string | null>(null)
 const deletingId = ref<string | null>(null)
 
 function errText(err: unknown): string {
-  if (err instanceof ApiHttpError) return err.message || err.error
-  if (err instanceof Error) return err.message
-  return String(err)
+  return t(authErrorKey(err))
 }
 
 function authMethodLabel(method: string): string {

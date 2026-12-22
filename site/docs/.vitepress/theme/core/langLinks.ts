@@ -4,7 +4,7 @@
  * SSR-safe. Paths here never carry `site.base`; callers add it with `withBase`.
  */
 import { isLangCode, type LangCode } from '../../i18n/langs.ts'
-import type { I18nPages } from '../../i18n/data.ts'
+import type { I18nLectureMeta, I18nPages } from '../../i18n/data.ts'
 import { normalisePath, parseLecture, splitLocale } from './route'
 
 /** One language of the site. `key` is the route prefix without slashes ('' for the root language). */
@@ -75,15 +75,19 @@ export function switchTarget(routePath: string, target: SiteLang, ctx: SwitchCon
   return `${pre}/`
 }
 
-/** A lecture as shown in locale `key`: translated -> the locale page and its title, else the root-language page and title. */
+/** A lecture as shown in locale `key`: translated -> the locale page and its title, else the root-language page and localized metadata title (if any) or root title. */
 export function localizedLecture(
   rootPath: string,
   rootTitle: string,
   key: string,
   pages: I18nPages,
-): { path: string; title: string; translated: boolean } {
+  metaTitles?: I18nLectureMeta,
+  rootLang?: LangCode,
+): { path: string; title: string; translated: boolean; titleLang?: LangCode } {
   if (!key) return { path: rootPath, title: rootTitle, translated: true }
   const hit = pages[rootPath]
   if (hit) return { path: `/${key}${rootPath}`, title: hit.title, translated: true }
-  return { path: rootPath, title: rootTitle, translated: false }
+  const meta = metaTitles?.[rootPath]
+  if (meta?.title) return { path: rootPath, title: meta.title, translated: false }
+  return { path: rootPath, title: rootTitle, translated: false, ...(rootLang ? { titleLang: rootLang } : {}) }
 }

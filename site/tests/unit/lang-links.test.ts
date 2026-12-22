@@ -66,6 +66,20 @@ describe('core/langLinks', () => {
     expect(localizedLecture('/courses/g01/L02', 'orig', 'en', pages)).toEqual({ path: '/courses/g01/L02', title: 'orig', translated: false })
     expect(localizedLecture('/courses/g01/L02', 'orig', '', pages)).toEqual({ path: '/courses/g01/L02', title: 'orig', translated: true })
   })
+
+  it('keeps the original route for translated metadata and marks the language of original titles', () => {
+    const pages = locales.en!.themeConfig!.i18nPages!
+    const meta = { '/courses/g01/L01': { title: 'Ohm metadata' }, '/courses/g01/L02': { title: 'Resistance' } }
+    expect(localizedLecture('/courses/g01/L01', '原文', 'en', pages, meta, 'zh-CN')).toEqual({
+      path: '/en/courses/g01/L01', title: 'Ohm', translated: true,
+    })
+    expect(localizedLecture('/courses/g01/L02', '原文', 'en', pages, meta, 'zh-CN')).toEqual({
+      path: '/courses/g01/L02', title: 'Resistance', translated: false,
+    })
+    expect(localizedLecture('/courses/g01/L03', '原文', 'en', pages, meta, 'zh-CN')).toEqual({
+      path: '/courses/g01/L03', title: '原文', translated: false, titleLang: 'zh-CN',
+    })
+  })
 })
 
 describe('core/readerLang', () => {

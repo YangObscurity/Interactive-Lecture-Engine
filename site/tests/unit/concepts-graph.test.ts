@@ -329,6 +329,29 @@ function loadAll(docs: string) {
 }
 
 describe('tier-bounded neighbourhood and page panels', () => {
+  it('localizes only visible lecture citations and separates metadata from translated targets', () => {
+    const { docs } = makeSite()
+    const { records, lectures } = loadAll(docs)
+    const graph = buildGraphFromRecords(records, lectures)
+    const locale = {
+      rootLang: 'zh-CN' as const,
+      translations: { '/g05/L01': { title: 'Translated authenticated lecture', link: '/en/g05/L01' } },
+      lectureMeta: {
+        '/g01/L01': { title: 'Public localized lecture title' },
+        '/g05/L01': { title: 'Restricted metadata title' },
+      },
+    }
+    expect(conceptPanelsOf(graph, 'pub-a', 'public', locale).lectures).toEqual([
+      { route: '/g01/L01', id: 'G01-L01', title: 'Public localized lecture title', count: 2, untranslated: true },
+    ])
+    expect(conceptPanelsOf(graph, 'pub-a', 'authenticated', locale).lectures[1]).toMatchObject({
+      route: '/en/g05/L01', title: 'Translated authenticated lecture',
+    })
+    expect(conceptPanelsOf(graph, 'pub-a', 'public', { rootLang: 'zh-CN' }).lectures[0]).toMatchObject({
+      route: '/g01/L01', title: 'Public lecture', titleLang: 'zh-CN', untranslated: true,
+    })
+  })
+
   it('a page shows only what its own tier may read, both directions grouped by role; empty panels are empty lists', () => {
     const { docs } = makeSite()
     const { records, lectures } = loadAll(docs)

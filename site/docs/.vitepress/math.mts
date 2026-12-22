@@ -15,6 +15,29 @@
  *      `tools/math_audit.py`（M5 编译闸门）在流水线里拦——那里用 `throwOnError: true`。
  */
 import katex from 'katex'
+import { DEFAULT_ROOT_LANG, normalizeLang, translate, type LangCode } from './i18n/index.ts'
+
+export interface MathPluginOptions {
+  /** Enabled non-root locale route prefixes, e.g. `['en']`. Defaults to `['en']`. */
+  localeKeys?: readonly string[]
+  /** Root site language (`/`). Defaults to `DEFAULT_ROOT_LANG` (`'zh-CN'`). */
+  rootLang?: LangCode
+}
+
+function titleForEnv(env: unknown, rootLang: LangCode, localeKeys: readonly string[]): string {
+  const rel = typeof (env as { relativePath?: unknown } | null)?.relativePath === 'string'
+    ? (env as { relativePath: string }).relativePath.replace(/\\/g, '/')
+    : ''
+  let lang: LangCode = rootLang
+  if (rel) {
+    const head = rel.replace(/^\/+/, '').split('/')[0] ?? ''
+    if (head && localeKeys.includes(head)) {
+      const normalized = normalizeLang(head)
+      if (normalized) lang = normalized
+    }
+  }
+  return translate(lang, 'ai.clickCopyLatexTitle', undefined, rootLang)
+}
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }
 const escAttr = (s: string) => String(s).replace(/[&<>"]/g, (c) => ESC[c as keyof typeof ESC])
@@ -92,17 +115,21 @@ function blockRule(state: any, startLine: number, endLine: number, silent: boole
   return true
 }
 
-export function mathPlugin(md: any) {
+export function mathPlugin(md: any, opts: MathPluginOptions = {}) {
+  const rootLang = opts.rootLang ?? DEFAULT_ROOT_LANG
+  const localeKeys = opts.localeKeys ?? ['en']
   md.inline.ruler.before('escape', 'math_inline', inlineRule)
   md.block.ruler.before('fence', 'math_block', blockRule, { alt: ['paragraph', 'reference', 'blockquote', 'list'] })
-  md.renderer.rules.math_inline = (tokens: any[], idx: number) => {
+  md.renderer.rules.math_inline = (tokens: any[], idx: number, _options?: any, env?: any) => {
     const raw = tokens[idx].content
     const tex = raw.replace(/\u200b/g, '')
-    return `<span class="math-node math-inline" data-tex="${escAttr(tex)}" title="点击复制 LaTeX">${render(tex, false)}</span>`
+    const title = titleForEnv(env, rootLang, localeKeys)
+    return `<span class="math-node math-inline" data-tex="${escAttr(tex)}" title="${escAttr(title)}">${render(tex, false)}</span>`
   }
-  md.renderer.rules.math_block = (tokens: any[], idx: number) => {
+  md.renderer.rules.math_block = (tokens: any[], idx: number, _options?: any, env?: any) => {
     const raw = tokens[idx].content
     const tex = raw.replace(/\u200b/g, '')
-    return `<div class="math-node math-block" data-tex="${escAttr(tex)}" title="点击复制 LaTeX">${render(tex, true)}</div>\n`
+    const title = titleForEnv(env, rootLang, localeKeys)
+    return `<div class="math-node math-block" data-tex="${escAttr(tex)}" title="${escAttr(title)}">${render(tex, true)}</div>\n`
   }
 }

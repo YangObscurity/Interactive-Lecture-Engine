@@ -21,6 +21,9 @@ export interface MapInfoSection {
 export interface MapInfoContent {
   /** Bold first line. */
   title?: string
+  /** Page-language prefix and optional language of the title text that follows it. */
+  titlePrefix?: string
+  titleLang?: string
   /** Muted lines under the title. */
   lines?: readonly string[]
   sections?: readonly MapInfoSection[]

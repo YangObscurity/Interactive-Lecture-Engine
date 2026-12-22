@@ -1,6 +1,6 @@
 # 菜谱
 
-每条菜谱都是「一个命令 + 一个检查」。命令在引擎的 `site/` 目录下运行（另有说明的除外）；内容目录默认是仓库根的 `content/`，设置了 `LECTURE_CONTENT_DIR` 时是那个目录。规则细节见 [讲义契约](./lecture-contract.md)。
+每条菜谱都是「一个命令 + 一个检查」。命令在引擎的 `site/` 目录下运行（另有说明的除外）；新内容目录默认是仓库根的 `user-content/`，`CONTENT_DIR` 可以指定其他位置，旧别名 `LECTURE_CONTENT_DIR` 仍兼容。已有 `content/` 继续按兼容顺序读取；完整规则见 [I18N 指南](../../docs-dev/I18N.md)。内容规则见 [讲义契约](./lecture-contract.md)。
 
 ## 0. 第一次：建内容目录
 
@@ -31,7 +31,7 @@ npm run new:lecture -- --group G01 --title "门电路与真值表" [--node dc_ga
 ```
 
 - 写 `lectures/g01/Lxx.md`：四项 frontmatter、节点信息行、开篇、正文、参考三节骨架；`check.config.json` 要求的标题（例如「下一讲预告」）也一并写上。编号默认接在本组最后一讲之后。
-- `--title-en` 同时写英文译本骨架 `lectures/en/g01/Lxx.md`。
+- 中文根语言时，`--title-en` 同时写英文译本骨架 `lectures/en/g01/Lxx.md`；英文根语言时使用 `--title-zh` 写 `lectures/zh/g01/Lxx.md`。
 - `groups.ts` 不用改：讲数、图数由引擎数文件。
 - 加图表：在讲义里放 `<figure class="chart" data-lecture="G01-Lxx" data-id="c1" data-type="mermaid"></figure>`，在 `charts/G01-Lxx.json` 写 `{"c1": {"type": "mermaid", "code": "..."}}`。
 - 检查：`npm run check:content`，然后 `npm run dev` 看页面（开发服务器会自动把内容目录的改动同步到站点，不用另开终端）。
@@ -81,7 +81,7 @@ export default {
 }
 ```
 
-- 自己的主题包放 `<内容目录>/theme/<id>/`（`theme.json` + `theme.css`，可选组件），在 `themePacks` 里登记，路径相对 `site/`（默认布局下写 `'../content/theme/<id>'`）。带组件的包是代码，会在每个读者的浏览器里运行。槽位与字段见 `docs-dev/SLOTS.md`。
+- 自己的主题包放 `<内容目录>/theme/<id>/`（`theme.json` + `theme.css`，可选组件），在 `themePacks` 里登记，路径相对 `site/`（默认布局下写 `'../user-content/theme/<id>'`）。带组件的包是代码，会在每个读者的浏览器里运行。槽位与字段见 `docs-dev/SLOTS.md`。
 - 检查：`npm run doctor`（配置、主题包、模块与站点文案），再 `npm run check:content`。
 
 ## 6. 设置访问档

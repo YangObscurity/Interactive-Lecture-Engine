@@ -6,7 +6,7 @@
  *   groups       groups.ts: duplicate id / dir (fail); a group without lectures, a lecture folder no group names (warn)
  *   lectures     the lecture contract (contract.mts): frontmatter, node line, headings, tables, chart placeholders
  *                against charts/<data-lecture>.json, internal links, required headings of check.config.json
- *   translations lectures/en/<dir>/Lxx.md: an original exists, title, same chart placeholders
+ *   translations lectures/<en or zh>/<dir>/Lxx.md: an original exists, title, same chart placeholders; site UI overrides
  *   charts       chart files no lecture uses (warn)
  *   concepts     concept page rules (ported from check_lecture_contracts.py) + the engine's concept checks, and every
  *                `concept:` link in the lectures against the published concepts and the access tiers
@@ -35,6 +35,9 @@ import {
 } from './contract.mts'
 import { readCheckConfig } from './scaffold.mts'
 import { TRANSLATION_LOCALE_KEYS } from './sync.mts'
+import { loadLectureConfig } from '../../docs/.vitepress/content/config.mts'
+import { resolveI18n } from '../../docs/.vitepress/lecture-config.mts'
+import { readSiteMessages } from '../../docs/.vitepress/i18n/site-messages.mts'
 
 const jiti = createJiti(import.meta.url, { moduleCache: false, fsCache: false })
 
@@ -131,6 +134,13 @@ export async function runContentCheck(options: { paths?: ContentPaths; only?: re
   const issues: ContentIssue[] = []
   const push = (...items: ContentIssue[]) => {
     issues.push(...items)
+  }
+  if (want('translation')) {
+    try {
+      readSiteMessages(paths, resolveI18n(loadLectureConfig({ paths })).locales)
+    } catch (err) {
+      push({ level: 'fail', code: 'translation.ui_dictionary', file: rel(paths, paths.i18nDir), message: err instanceof Error ? err.message : String(err) })
+    }
   }
 
   const { resolveGroups } = await jiti.import<typeof import('../../docs/.vitepress/groups-source.mts')>('../../docs/.vitepress/groups-source.mts')

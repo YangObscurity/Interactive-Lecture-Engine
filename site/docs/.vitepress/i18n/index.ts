@@ -38,6 +38,27 @@ export type DashboardMessages = Record<DashboardMessageKey, string>
 /** Combined dictionary covering both core and dashboard keys. */
 export type Messages = Record<MessageKey, string>
 export type MessageParams = Record<string, string | number>
+/** Site-owned overrides, supplied by the active content root rather than engine source files. */
+export type SiteMessages = Partial<Record<LangCode, Partial<Messages>>>
+
+let siteMessages: SiteMessages = {}
+
+/** Replace the complete site overlay. Lazy built-in dictionaries never overwrite this layer. */
+export function configureSiteMessages(messages: SiteMessages = {}): void {
+  const next: SiteMessages = {}
+  for (const lang of LANG_CODES) {
+    const dictionary = messages[lang]
+    if (!dictionary) continue
+    const copy: Partial<Messages> = {}
+    for (const [key, value] of Object.entries(dictionary)) {
+      if (typeof value === 'string' && MESSAGE_KEY_RE.test(key)) copy[key as MessageKey] = value
+    }
+    if (Object.keys(copy).length) next[lang] = copy
+  }
+  if (JSON.stringify(next) === JSON.stringify(siteMessages)) return
+  siteMessages = next
+  dictVersion.value++
+}
 
 /** Reactive version counter incremented whenever `registerMessages` adds or updates keys. */
 export const dictVersion = ref(0)
@@ -145,7 +166,7 @@ function interpolate(template: string, params?: MessageParams): string {
 export function translate(lang: LangCode, key: MessageKey, params?: MessageParams, root: LangCode = rootLang): string {
   const chain: LangCode[] = [lang, root, 'zh-CN']
   for (const l of chain) {
-    const hit = DICTIONARIES[l]?.[key]
+    const hit = siteMessages[l]?.[key] ?? DICTIONARIES[l]?.[key]
     if (hit !== undefined) {
       if (l !== lang) warnOnce(lang, key)
       return interpolate(hit, params)
@@ -164,7 +185,7 @@ export function langLabel(inLang: LangCode, lang: LangCode): string {
 }
 
 // ---- data fields (plan 3.3) --------------------------------------------------------------------
-type Localizable = { i18n?: Partial<Record<LangCode, Partial<Record<string, string | undefined>>>> }
+type Localizable = { i18n?: Partial<Record<LangCode, Partial<Record<string, unknown>>>> }
 
 /**
  * Pick a text field of a data object (group meta, site meta, feature item) in `lang`:
@@ -177,8 +198,26 @@ export function pickLocalized<F extends string>(
 ): string {
   if (!obj) return ''
   const localized = obj.i18n?.[lang]?.[field]
-  if (typeof localized === 'string' && localized !== '') return localized
+  if (typeof localized === 'string' && localized.trim() !== '') return localized
   return obj[field] ?? ''
+}
+
+/**
+ * Pick a string-array field (such as `GroupMeta.tags`) in `lang`:
+ * Return a copy of the localized array when every entry is non-blank. Otherwise use the root-language array.
+ */
+export function pickLocalizedArray<F extends string>(
+  obj: (Localizable & Partial<Record<F, readonly string[] | undefined>>) | null | undefined,
+  lang: LangCode,
+  field: F,
+): string[] {
+  if (!obj) return []
+  const localized = obj.i18n?.[lang]?.[field]
+  if (Array.isArray(localized) && localized.length > 0 && [...localized].every((s) => typeof s === 'string' && s.trim() !== '')) {
+    return [...localized]
+  }
+  const fallback = obj[field]
+  return Array.isArray(fallback) ? [...fallback] : []
 }
 
 /**
