@@ -45,6 +45,11 @@ describe('build_e2e outDir guard', () => {
       expect(e2eCfg).toMatch(/adapter: 'rest'/)
       expect(fs.existsSync(path.join(copy, 'e2e'))).toBe(false)
       expect(fs.existsSync(path.join(copy, 'groups.ts'))).toBe(true)
+      // The fixed performance/fallback fixture keeps the historical five LOG translations; the shipped demo keeps all 46.
+      expect(fs.existsSync(path.join(copy, 'lectures', 'en', 'mea'))).toBe(false)
+      expect(fs.existsSync(path.join(E2E_CONTENT_DIR, 'lectures', 'en', 'mea', 'L01.md'))).toBe(true)
+      expect(fs.readdirSync(path.join(copy, 'lectures', 'en'))).toEqual(['log'])
+      expect(fs.readdirSync(path.join(copy, 'lectures', 'en', 'log')).filter((name) => /^L\d+\.md$/.test(name))).toHaveLength(5)
       const own = fs.readFileSync(path.join(E2E_CONTENT_DIR, 'site.config.ts'), 'utf8')
       expect(own).toMatch(/progress: \{ adapter: 'local' \}/)
       expect(own).toMatch(/auth: \{ adapter: 'none' \}/)
