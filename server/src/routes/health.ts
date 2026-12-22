@@ -23,6 +23,9 @@ export interface HealthResponse {
   }
   /** Result of the last real AI proxy call; omitted until one has happened. */
   aiLastCall?: AiLastCall
+  aiContentSharing: boolean
+  aiFileUpload: boolean
+  aiUploadMaxBytes: number
   time: string
 }
 
@@ -117,6 +120,9 @@ export function createHealthHandler(config: AppConfig, db: Db, options: HealthHa
       service: SERVICE_NAME,
       version: SERVICE_VERSION,
       checks,
+      aiContentSharing: config.aiProvider !== 'off' && config.aiShareSiteContent === true,
+      aiFileUpload: config.aiProvider === 'dify' && config.aiShareSiteContent === true,
+      aiUploadMaxBytes: config.aiUploadMaxBytes,
       ...(ai.lastCall ? { aiLastCall: ai.lastCall } : {}),
       time: snapshot.time,
     }

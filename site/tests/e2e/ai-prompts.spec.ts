@@ -12,13 +12,14 @@ for (const skin of ['reader', 'datasheet'] as const) {
     }) => {
       const chatRequests: Array<{ action?: string; query?: string; lang?: string; inputs?: Record<string, string> }> = []
 
+      // This fixture explicitly opts into lecture context and reading actions; uploads stay disabled.
       await page.route(
         (u) => u.pathname === '/api/health',
         async (route) => {
           await route.fulfill({
             status: 200,
             contentType: 'application/json',
-            body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' } }),
+            body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok', notion: 'off' }, aiContentSharing: true, aiFileUpload: false, aiUploadMaxBytes: 20 * 1024 * 1024 }),
           })
         },
       )

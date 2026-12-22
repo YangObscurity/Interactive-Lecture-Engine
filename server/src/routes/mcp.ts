@@ -129,6 +129,7 @@ export function createMcpRouter(
   })
 
   mcpApp.use('*', async (c, next) => {
+    if (config.aiShareSiteContent !== true) return c.json({ error: 'ai_content_sharing_disabled' }, 403)
     const token = config.aiMcpToken?.trim()
     if (!token) {
       return c.json({ error: 'mcp_not_configured' }, 503)

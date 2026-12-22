@@ -4,8 +4,9 @@
  * Keeps `.ai-trigger-tab` + `<AiSidebarShell>` synchronous while deferring
  * `AiSidebarBody.vue` (sessions, chat container, MarkdownRenderer/Shiki/KaTeX) until opened.
  */
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { aiState } from './aiState'
+import { BYOK_CHANGED_EVENT } from './byokClient'
 import AiSidebarShell from './AiSidebarShell.vue'
 
 const AiSidebarBody = defineAsyncComponent(() => import('./AiSidebarBody.vue'))
@@ -16,6 +17,19 @@ defineOptions({
 
 const isBodyStreaming = ref(false)
 const shouldMountBody = computed(() => aiState.isOpen || isBodyStreaming.value)
+
+// The synchronous shell owns queued actions even before the lazy body exists.
+const cancelPendingAction = () => { aiState.consumePendingAction() }
+watch(() => aiState.isOpen, (open) => {
+  if (!open) cancelPendingAction()
+}, { flush: 'sync' })
+onMounted(() => {
+  window.addEventListener(BYOK_CHANGED_EVENT, cancelPendingAction)
+})
+onUnmounted(() => {
+  window.removeEventListener(BYOK_CHANGED_EVENT, cancelPendingAction)
+  cancelPendingAction()
+})
 </script>
 
 <template>

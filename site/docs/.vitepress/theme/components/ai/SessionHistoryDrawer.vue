@@ -606,7 +606,7 @@ async function handleSelectSession(sess: AiSession): Promise<void> {
   )
   const grpDir = (matchedGrp?.dir || rawGrp).replace(/^\/+|\/+$/g, '')
   const lecMatch = sess.lecture_id.match(/L(\d+)/i)
-  const lecNum = lecMatch ? `L${lecMatch[1].padStart(2, '0')}` : 'L01'
+  const lecNum = lecMatch?.[1] ? `L${lecMatch[1].padStart(2, '0')}` : 'L01'
   const targetRoute = `/${grpDir}/${lecNum}`
 
   let selectedTextToScroll = ''
@@ -668,7 +668,7 @@ async function handleCreateSession(): Promise<void> {
         s.title?.match(/\u4f1a\u8bdd\s*(\d+)/) ||
         s.title?.match(/\u5168\u7ad9\u63a2\u8ba8\s*(\d+)/) ||
         s.title?.match(/(?:Session|Site topic)\s*(\d+)/i)
-      return m ? parseInt(m[1], 10) : 0
+      return m?.[1] ? parseInt(m[1], 10) : 0
     })
     .filter((n) => !isNaN(n))
   const maxNum = existingNums.length > 0 ? Math.max(...existingNums) : allSessions.value.length

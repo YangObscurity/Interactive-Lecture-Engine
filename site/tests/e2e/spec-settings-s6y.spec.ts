@@ -24,12 +24,12 @@ async function seedOnce(page: Page, theme: 'reader' | 'datasheet'): Promise<void
   }, theme)
 }
 
-async function health(page: Page, ok: boolean): Promise<void> {
+async function health(page: Page, ok: boolean, aiContentSharing = false): Promise<void> {
   await page.route(
     (u) => u.pathname === '/api/health',
     (route) =>
       ok
-        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok' } }) })
+        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, checks: { db: 'ok', ai: 'ok' }, aiContentSharing, aiFileUpload: false, aiUploadMaxBytes: 20 * 1024 * 1024 }) })
         : route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' }),
   )
 }
@@ -118,8 +118,8 @@ test.describe('@s6y-f6 desktop', () => {
     await expect(quick.first()).toHaveAttribute('title', /后端不可达/)
   })
 
-  test('#16 companion, backend reachable: connected state line, quick actions follow the selection rule again', async ({ page }) => {
-    await health(page, true)
+  test('#16 companion, backend reachable with explicit sharing: connected state line, quick actions follow the selection rule again', async ({ page }) => {
+    await health(page, true, true)
     await useTheme(page, 'datasheet', 'light')
     await gotoAndSettle(page, LECTURE)
     await page.keyboard.press('Alt+a')
@@ -128,6 +128,21 @@ test.describe('@s6y-f6 desktop', () => {
     await expect(page.locator('[data-ai-state]')).toHaveText('已连接')
     await expect(page.locator('[data-ai-quick-reason]')).toHaveCount(0)
     await expect(page.locator('[data-ai-quick-action="quiz"]')).toBeEnabled()
+  })
+
+  test('#16 companion, backend reachable and query-only: connection does not authorize reading actions', async ({ page }) => {
+    await health(page, true, false)
+    await useTheme(page, 'datasheet', 'light')
+    await gotoAndSettle(page, LECTURE)
+    await page.keyboard.press('Alt+a')
+    await expect(page.locator('[data-ai-source]')).toHaveAttribute('data-ai-status', 'ok')
+    await expect(page.locator('[data-ai-state]')).toHaveText('已连接')
+    await expect(page.locator('[data-ai-quick-action="quiz"]')).toBeDisabled()
+    await expect(page.locator('[data-ai-quick-reason]')).toContainText('内容共享已关闭')
+    await expect(page.locator('[data-ai-content-sharing]')).toContainText('仅向 AI 服务发送本次主动输入的消息')
+    await expect(page.locator('input[type="file"][accept=".pptx"]')).toHaveCount(0)
+    await page.locator('.chat-textarea').fill('Synthetic deliberate query')
+    await expect(page.locator('.send-btn')).toBeEnabled()
   })
 
   test('#22 dark chosen in the settings survives a reload and VitePress\' switch says so (aria-checked)', async ({ page }) => {

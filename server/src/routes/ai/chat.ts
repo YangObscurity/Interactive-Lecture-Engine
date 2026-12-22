@@ -15,8 +15,9 @@ import { HttpError, badRequest, payloadTooLarge, rateLimited } from '../../http/
 import { trimTrailingSlashes } from '../../http/url.js'
 import { mintToolTicket } from '../../tools/ticket.js'
 import { type AiCallRecord, type AiRuntime, getRequestUserId, hashUserId, writeAiAccessLog } from './runtime.js'
-import { dataFrame, DifyFrameScanner, errorFrame, FrameBoundary, type SseErrorCode } from './sse.js'
+import { dataFrame, DifyFrameScanner, errorFrame, type SseErrorCode } from './sse.js'
 import { proxyStream, type StreamAdapter } from './stream.js'
+import { createDifyProtocolResolver, DIFY_FINAL_MESSAGE_HEADER } from './difyMode.js'
 import {
   PromptAssemblyError,
   assembleDifyChatPayload,
@@ -79,6 +80,7 @@ export function parseChatRequest(
   userId: string,
 ): ChatRequest {
   if (!isPlainObject(body)) throw badRequest('invalid_request')
+  const shareSiteContent = config.aiShareSiteContent === true
 
   const rawAction = body['action']
   let actionId: string | null = null
@@ -92,6 +94,8 @@ export function parseChatRequest(
       actionId = trimmedAction
     }
   }
+
+  if (actionId && !shareSiteContent) throw new HttpError(403, 'ai_content_sharing_disabled')
 
   const rawLang = body['lang']
   let lang: PromptLang = 'zh'
@@ -127,7 +131,8 @@ export function parseChatRequest(
       const bytes = Buffer.byteLength(value, 'utf8')
       if (key === 'selection' && bytes > MAX_SELECTION_BYTES) throw payloadTooLarge('selection_too_long')
       total += bytes
-      inputs[key] = value
+      if (key === 'selection' && value.trim() && !shareSiteContent) throw new HttpError(403, 'ai_content_sharing_disabled')
+      if (shareSiteContent) inputs[key] = value
     }
     if (total > config.aiInputsMaxBytes) throw payloadTooLarge('inputs_too_long')
   }
@@ -138,6 +143,7 @@ export function parseChatRequest(
     if (!Array.isArray(rawFiles) || rawFiles.length > MAX_FILES) {
       throw badRequest('invalid_request', { message: 'files_invalid' })
     }
+    if (rawFiles.length > 0 && !shareSiteContent) throw new HttpError(403, 'ai_content_sharing_disabled')
     for (const f of rawFiles as unknown[]) {
       if (
         !isPlainObject(f) ||
@@ -160,7 +166,7 @@ export function parseChatRequest(
   const rawConv = body['conversation_id']
   if (typeof rawConv === 'string') {
     const cid = rawConv.trim()
-    if (cid !== '' && cid.length <= MAX_CONVERSATION_ID_LENGTH && rt.conversations.has(userId, cid)) {
+    if (shareSiteContent && cid !== '' && cid.length <= MAX_CONVERSATION_ID_LENGTH && rt.conversations.has(userId, cid)) {
       conversationId = cid
     }
   }
@@ -168,21 +174,21 @@ export function parseChatRequest(
   return { query, actionId, lang, inputs, files, conversationId }
 }
 
-function createDifyAdapter(onConversationId: (id: string) => void): StreamAdapter {
-  const scanner = new DifyFrameScanner()
+function createDifyAdapter(appMode: string | null, onConversationId: (id: string) => void): StreamAdapter {
+  const scanner = new DifyFrameScanner(appMode)
   let reported = false
   return {
     transform(chunk) {
-      scanner.feed(chunk)
+      const frames = scanner.feed(chunk)
       if (!reported && scanner.conversationId !== null) {
         reported = true
         onConversationId(scanner.conversationId)
       }
-      return [chunk]
+      return frames
     },
-    flush: () => [],
     sawUpstreamError: () => scanner.sawErrorEvent,
-    terminal: () => false,
+    completed: () => scanner.completed,
+    finish: () => scanner.finish(),
   }
 }
 
@@ -204,7 +210,7 @@ type NativeAbortCause = 'first_byte_timeout' | 'stream_timeout' | 'client_abort'
 
 function createObservedFetch(onFirstByte: () => void): typeof fetch {
   return async (input, init) => {
-    const res = await fetch(input, init)
+    const res = await fetch(input, { ...init, redirect: 'error' })
     if (!res.ok || !res.body) {
       return res
     }
@@ -226,7 +232,7 @@ function createObservedFetch(onFirstByte: () => void): typeof fetch {
           const fixedChoices = parsed['choices'].map((item, idx) => {
             if (isPlainObject(item) && typeof item['index'] !== 'number') {
               changed = true
-              return { index: idx, ...item }
+              return { ...item, index: idx }
             }
             return item
           })
@@ -297,25 +303,26 @@ async function runNativeOpenAiStream(params: {
   let cause: NativeAbortCause = null
   let finished = false
   let upstreamOpened = false
-  let streamStarted = false
+  let onStreamAbort: (() => void) | undefined
 
   const abort = (why: Exclude<NativeAbortCause, null>): void => {
     if (cause === null) cause = why
     ctrl.abort()
+    onStreamAbort?.()
   }
 
   const onClientAbort = (): void => abort('client_abort')
-  if (clientSignal.aborted) abort('client_abort')
-  else clientSignal.addEventListener('abort', onClientAbort, { once: true })
-
   const firstTimer = setTimeout(() => abort('first_byte_timeout'), config.aiUpstreamTimeoutMs)
   const capTimer = setTimeout(() => abort('stream_timeout'), config.aiStreamMaxMs)
+  if (clientSignal.aborted) onClientAbort()
+  else clientSignal.addEventListener('abort', onClientAbort, { once: true })
 
   const finish = (outcome: string, ok: boolean | null, status: number): void => {
     if (finished) return
     finished = true
     clearTimeout(firstTimer)
     clearTimeout(capTimer)
+    onStreamAbort = undefined
     clientSignal.removeEventListener('abort', onClientAbort)
     release()
     if (ok !== null) rt.recorder.record(ok, ok ? undefined : status)
@@ -331,295 +338,190 @@ async function runNativeOpenAiStream(params: {
         ? 'upstream_timeout'
         : 'upstream_error'
 
-  const model: LanguageModel = rt.modelFactory
-    ? rt.modelFactory(config)
-    : createOpenAI({
-        baseURL: trimTrailingSlashes(config.openaiApiBase),
-        apiKey: config.openaiApiKey ?? '',
-        fetch: createObservedFetch(() => {
-          upstreamOpened = true
-          clearTimeout(firstTimer)
-        }),
-      }).chat(config.openaiModel)
+  const failBeforeStream = (): Response => {
+    ctrl.abort()
+    if (cause === 'client_abort') {
+      finish('client_abort', null, 499)
+      return new Response(null, { status: 499 })
+    }
+    finish(codeFor(), false, 502)
+    throw new HttpError(502, 'ai_upstream_error')
+  }
+
+  if (ctrl.signal.aborted) return failBeforeStream()
 
   const toolExecutionMsById = new Map<string, number>()
   const toolStartById = new Map<string, number>()
+  let reader: ReadableStreamDefaultReader<TextStreamPart<ToolSet>> | undefined
+  let first: Awaited<ReturnType<NonNullable<typeof reader>['read']>>
 
-  const result = streamText({
-    model,
-    instructions,
-    messages,
-    ...(Object.keys(tools).length > 0 ? { tools } : {}),
-    stopWhen: isStepCount(config.aiToolMaxSteps),
-    maxRetries: 0,
-    abortSignal: ctrl.signal,
-    timeout: {
-      totalMs: config.aiStreamMaxMs,
-      firstChunkMs: config.aiUpstreamTimeoutMs,
-      toolMs: config.aiToolTimeoutMs,
-    },
-    onToolExecutionEnd: (event) => {
-      toolExecutionMsById.set(event.toolCall.toolCallId, Math.max(0, Math.round(event.toolExecutionMs)))
-    },
-    onError: () => {
-      // Errors are delivered cleanly on fullStream and converted to 502 or SSE error frames.
-    },
-  })
+  try {
+    const model: LanguageModel = rt.modelFactory
+      ? rt.modelFactory(config)
+      : createOpenAI({
+          baseURL: trimTrailingSlashes(config.openaiApiBase),
+          apiKey: config.openaiApiKey ?? '',
+          fetch: createObservedFetch(() => {
+            upstreamOpened = true
+            clearTimeout(firstTimer)
+          }),
+        }).chat(config.openaiModel)
 
-  const iter = result.fullStream[Symbol.asyncIterator]()
-  let bufferedFirst: IteratorResult<TextStreamPart<ToolSet>> | null = null
+    const result = streamText({
+      model,
+      ...(instructions ? { instructions } : {}),
+      messages,
+      ...(Object.keys(tools).length > 0 ? { tools } : {}),
+      stopWhen: isStepCount(config.aiToolMaxSteps),
+      maxRetries: 0,
+      abortSignal: ctrl.signal,
+      timeout: {
+        totalMs: config.aiStreamMaxMs,
+        firstChunkMs: config.aiUpstreamTimeoutMs,
+        toolMs: config.aiToolTimeoutMs,
+      },
+      onToolExecutionEnd: (event) => {
+        toolExecutionMsById.set(event.toolCall.toolCallId, Math.max(0, Math.round(event.toolExecutionMs)))
+      },
+      onError: () => {
+        // Errors are converted to a 502 or an SSE error by the reader below.
+      },
+    })
 
-  while (true) {
-    let next: IteratorResult<TextStreamPart<ToolSet>>
-    try {
-      next = await iter.next()
-    } catch {
-      if (cause === 'client_abort') {
-        finish('client_abort', null, 499)
-        return new Response(null, { status: 499 })
-      }
-      if (!upstreamOpened) {
-        finish(cause === 'first_byte_timeout' ? 'upstream_timeout' : 'upstream_error', false, 502)
-        throw new HttpError(502, 'ai_upstream_error')
-      }
-      bufferedFirst = { done: false, value: { type: 'error', error: new Error('upstream_error') } }
-      break
-    }
+    reader = result.stream.getReader()
+    do {
+      first = await reader.read()
+    } while (!first.done && (first.value.type === 'start' || first.value.type === 'start-step'))
+  } catch {
+    first = { done: true, value: undefined }
+  }
 
-    if (next.done) {
-      bufferedFirst = next
-      break
-    }
-
-    const part = next.value
-    if (part.type === 'start' || part.type === 'start-step') {
-      continue
-    }
-
-    if (part.type === 'error') {
-      if (cause === 'client_abort') {
-        finish('client_abort', null, 499)
-        return new Response(null, { status: 499 })
-      }
-      if (!upstreamOpened) {
-        finish(cause === 'first_byte_timeout' ? 'upstream_timeout' : 'upstream_error', false, 502)
-        throw new HttpError(502, 'ai_upstream_error')
-      }
-    }
-
-    bufferedFirst = next
-    break
+  const stopReading = (): void => {
+    ctrl.abort()
+    void reader?.cancel().catch(() => {})
+  }
+  if (cause === 'client_abort' || (!upstreamOpened && (
+    first.done || first.value.type === 'error' || first.value.type === 'abort'
+  ))) {
+    stopReading()
+    return failBeforeStream()
   }
 
   clearTimeout(firstTimer)
-  streamStarted = true
 
-  const boundary = new FrameBoundary()
-  const decoder = new TextDecoder()
-  let emittedError = false
-  let emittedFinish = false
+  const enqueue = (ctl: ReadableStreamDefaultController<Uint8Array>, frame: Uint8Array): void => {
+    ctl.enqueue(frame)
+    record.bytesOut += frame.byteLength
+  }
 
-  const emitFrames = (ctl: ReadableStreamDefaultController<Uint8Array>, frames: Uint8Array[]): void => {
-    for (const f of frames) {
-      ctl.enqueue(f)
-      record.bytesOut += f.byteLength
-      boundary.feed(decoder.decode(f, { stream: true }))
-    }
+  const closeWithError = (ctl: ReadableStreamDefaultController<Uint8Array>): void => {
+    const code = codeFor()
+    enqueue(ctl, errorFrame(code, true))
+    ctl.close()
+    finish(code, false, 200)
+    stopReading()
   }
 
   const handlePart = (ctl: ReadableStreamDefaultController<Uint8Array>, part: TextStreamPart<ToolSet>): boolean => {
     switch (part.type) {
       case 'text-delta': {
-        if (part.text.length > 0) {
-          emitFrames(ctl, [
-            dataFrame({
-              event: 'agent_message',
-              conversation_id: conversationId,
-              message_id: messageId,
-              answer: part.text,
-            }),
-          ])
-        }
+        if (part.text.length === 0) return false
+        enqueue(ctl, dataFrame({
+          event: 'agent_message',
+          conversation_id: conversationId,
+          message_id: messageId,
+          answer: part.text,
+        }))
         return true
       }
       case 'tool-call': {
         toolStartById.set(part.toolCallId, rt.now())
-        emitFrames(ctl, [
-          dataFrame({
-            event: 'tool_call',
-            name: part.toolName,
-            state: 'start',
-          }),
-        ])
+        enqueue(ctl, dataFrame({ event: 'tool_call', name: part.toolName, state: 'start' }))
         return true
       }
       case 'tool-result':
       case 'tool-error': {
         const startedAt = toolStartById.get(part.toolCallId) ?? rt.now()
         const measured = toolExecutionMsById.get(part.toolCallId) ?? Math.max(0, Math.round(rt.now() - startedAt))
-        emitFrames(ctl, [
-          dataFrame({
-            event: 'tool_call',
-            name: part.toolName,
-            state: 'end',
-            ok: part.type === 'tool-result',
-            ms: measured,
-          }),
-        ])
+        toolStartById.delete(part.toolCallId)
+        toolExecutionMsById.delete(part.toolCallId)
+        enqueue(ctl, dataFrame({
+          event: 'tool_call',
+          name: part.toolName,
+          state: 'end',
+          ok: part.type === 'tool-result',
+          ms: measured,
+        }))
         return true
       }
       case 'finish': {
-        if (emittedError || emittedFinish) return false
-        emittedFinish = true
+        if (part.finishReason === 'error' || part.finishReason === 'interrupted') {
+          closeWithError(ctl)
+          return true
+        }
         const promptTokens = part.totalUsage.inputTokens ?? 0
         const completionTokens = part.totalUsage.outputTokens ?? 0
         const totalTokens = part.totalUsage.totalTokens ?? promptTokens + completionTokens
-        emitFrames(ctl, [
-          dataFrame({
-            event: 'message_end',
-            conversation_id: conversationId,
-            message_id: messageId,
-            metadata: {
-              usage: {
-                prompt_tokens: promptTokens,
-                completion_tokens: completionTokens,
-                total_tokens: totalTokens,
-              },
+        enqueue(ctl, dataFrame({
+          event: 'message_end',
+          conversation_id: conversationId,
+          message_id: messageId,
+          metadata: {
+            usage: {
+              prompt_tokens: promptTokens,
+              completion_tokens: completionTokens,
+              total_tokens: totalTokens,
             },
-          }),
-        ])
-        return false
-      }
-      case 'error': {
-        if (!emittedError && cause !== 'client_abort') {
-          emittedError = true
-          const code = codeFor()
-          const frame = errorFrame(code, boundary.atBoundary)
-          ctl.enqueue(frame)
-          record.bytesOut += frame.byteLength
-        }
-        return false
-      }
-      case 'abort': {
-        return false
-      }
-      default:
+          },
+        }))
+        ctl.close()
+        finish('ok', true, 200)
+        stopReading()
         return true
+      }
+      case 'error':
+      case 'abort':
+        closeWithError(ctl)
+        return true
+      default:
+        return false
     }
   }
 
+  let initial: typeof first | undefined = first
   const body = new ReadableStream<Uint8Array>({
-    async start(ctl) {
+    start(ctl) {
+      onStreamAbort = () => {
+        if (finished) return
+        if (cause === 'client_abort') {
+          ctl.close()
+          finish('client_abort', null, 499)
+          stopReading()
+        } else {
+          closeWithError(ctl)
+        }
+      }
+      if (ctrl.signal.aborted) onStreamAbort()
+    },
+    async pull(ctl) {
       try {
-        if (bufferedFirst && !bufferedFirst.done) {
-          const keepGoing = handlePart(ctl, bufferedFirst.value)
-          if (!keepGoing) {
-            if (emittedError) {
-              ctl.close()
-              finish(codeFor(), false, 200)
-              return
-            }
-            if (emittedFinish) {
-              ctl.close()
-              finish('ok', true, 200)
-              return
-            }
+        while (!finished) {
+          const next = initial ?? await reader!.read()
+          initial = undefined
+          if (finished) return
+          if (next.done) {
+            closeWithError(ctl)
+            return
           }
+          if (handlePart(ctl, next.value)) return
         }
-
-        if (!bufferedFirst?.done) {
-          while (!finished) {
-            const next = await iter.next()
-            if (next.done) break
-            const keepGoing = handlePart(ctl, next.value)
-            if (!keepGoing) break
-          }
-        }
-
-        if (cause === 'client_abort') {
-          try {
-            ctl.close()
-          } catch {
-            // already closed
-          }
-          finish('client_abort', null, 499)
-          return
-        }
-
-        if (emittedError || cause === 'stream_timeout') {
-          if (!emittedError) {
-            emittedError = true
-            const frame = errorFrame(codeFor(), boundary.atBoundary)
-            ctl.enqueue(frame)
-            record.bytesOut += frame.byteLength
-          }
-          try {
-            ctl.close()
-          } catch {
-            // already closed
-          }
-          finish(codeFor(), false, 200)
-          return
-        }
-
-        if (!emittedFinish) {
-          emittedFinish = true
-          emitFrames(ctl, [
-            dataFrame({
-              event: 'message_end',
-              conversation_id: conversationId,
-              message_id: messageId,
-              metadata: {
-                usage: {
-                  prompt_tokens: 0,
-                  completion_tokens: 0,
-                  total_tokens: 0,
-                },
-              },
-            }),
-          ])
-        }
-
-        try {
-          ctl.close()
-        } catch {
-          // already closed
-        }
-        finish('ok', true, 200)
       } catch {
-        if (cause === 'client_abort') {
-          try {
-            ctl.close()
-          } catch {
-            // already closed
-          }
-          finish('client_abort', null, 499)
-          return
-        }
-        if (!emittedError) {
-          emittedError = true
-          const frame = errorFrame(codeFor(), boundary.atBoundary)
-          try {
-            ctl.enqueue(frame)
-            record.bytesOut += frame.byteLength
-          } catch {
-            // already closed
-          }
-        }
-        try {
-          ctl.close()
-        } catch {
-          // already closed
-        }
-        finish(codeFor(), false, 200)
+        if (!finished) closeWithError(ctl)
       }
     },
     cancel() {
-      abort('client_abort')
-      if (streamStarted && !finished) {
-        void iter.return?.(undefined)
-        finish('client_abort', null, 499)
-      }
+      finish('client_abort', null, 499)
+      stopReading()
     },
   })
 
@@ -627,6 +529,8 @@ async function runNativeOpenAiStream(params: {
 }
 
 export function createChatHandler(config: AppConfig, rt: AiRuntime) {
+  const resolveDifyProtocol = createDifyProtocolResolver(config, rt.now)
+
   return async (c: Context<AppEnv>): Promise<Response> => {
     c.header('Date', new Date().toUTCString())
 
@@ -647,21 +551,22 @@ export function createChatHandler(config: AppConfig, rt: AiRuntime) {
     }
 
     const req = parseChatRequest(rawBody, config, rt, userId)
-    const prompts = (await rt.prompts.load()) ?? rt.prompts.require()
+    const shareSiteContent = config.aiShareSiteContent === true
+    const prompts = shareSiteContent ? ((await rt.prompts.load()) ?? rt.prompts.require()) : null
 
     const record = c.get('aiCall') ?? fallbackRecord(rt)
-    record.promptVersion = prompts.version
+    if (prompts) record.promptVersion = prompts.version
 
     if (config.aiProvider === 'dify') {
       let assembled
       try {
-        assembled = assembleDifyChatPayload({
+        assembled = prompts ? assembleDifyChatPayload({
           prompts,
           lang: req.lang,
           query: req.query,
           actionId: req.actionId ?? undefined,
           inputs: req.inputs,
-        })
+        }) : { query: req.query, inputs: {} }
       } catch (err) {
         if (err instanceof PromptAssemblyError) {
           if (err.code === 'unknown_action') throw badRequest('invalid_request', { message: 'unknown_action' })
@@ -672,7 +577,7 @@ export function createChatHandler(config: AppConfig, rt: AiRuntime) {
       }
 
       const difyInputs: Record<string, string> = { ...assembled.inputs }
-      if (config.aiMcpTicketSecret && config.aiMcpTicketSecret.trim() !== '') {
+      if (shareSiteContent && config.aiMcpTicketSecret && config.aiMcpTicketSecret.trim() !== '') {
         const readableTiers = rt.toolEngine.resolveTiersForCaller(c.get('session'))
         difyInputs['tool_ticket'] = mintToolTicket(
           config.aiMcpTicketSecret,
@@ -692,10 +597,15 @@ export function createChatHandler(config: AppConfig, rt: AiRuntime) {
         query: assembled.query,
         response_mode: 'streaming',
         conversation_id: req.conversationId,
-        user: userId,
+        // A new provider identity also avoids implicit context carried across turns.
+        user: shareSiteContent ? userId : `lecture_${randomUUID()}`,
         ...(req.files.length > 0 ? { files: req.files } : {}),
       }
-      return proxyStream({
+      // Read only app metadata, alongside the already authorized chat. The request carries no user data.
+      const protocol = c.req.raw.signal.aborted
+        ? { snapshot: false, appMode: null }
+        : await resolveDifyProtocol()
+      const response = await proxyStream({
         config,
         rt,
         userId,
@@ -708,21 +618,23 @@ export function createChatHandler(config: AppConfig, rt: AiRuntime) {
           Accept: 'text/event-stream',
         },
         body: JSON.stringify(payload),
-        adapter: createDifyAdapter((id) => rt.conversations.add(userId, id)),
+        adapter: createDifyAdapter(protocol.appMode, (id) => { if (shareSiteContent) rt.conversations.add(userId, id) }),
         release,
       })
+      if (response.ok && protocol.snapshot) response.headers.set(DIFY_FINAL_MESSAGE_HEADER, 'snapshot')
+      return response
     }
 
     // Native AI SDK v7 channel (`AI_PROVIDER=openai`)
     let assembledOpenAi
     try {
-      assembledOpenAi = assembleOpenAiMessages({
+      assembledOpenAi = prompts ? assembleOpenAiMessages({
         prompts,
         lang: req.lang,
         query: req.query,
         actionId: req.actionId ?? undefined,
         inputs: req.inputs,
-      })
+      }) : { messages: [{ role: 'system' as const, content: '' }, { role: 'user' as const, content: req.query }] }
     } catch (err) {
       if (err instanceof PromptAssemblyError) {
         if (err.code === 'unknown_action') throw badRequest('invalid_request', { message: 'unknown_action' })
@@ -732,18 +644,21 @@ export function createChatHandler(config: AppConfig, rt: AiRuntime) {
       throw err
     }
 
-    const aiToolsCfg = await rt.mcpManager.loadConfig()
-    const readableTiers = rt.toolEngine.resolveTiersForCaller(c.get('session'))
-    const engineTools = rt.toolEngine.toAiSdkTools(
-      { readableTiers, channel: 'native', userId },
-      aiToolsCfg.engineTools,
-    )
-    const externalTools = await rt.mcpManager.getEnabledSdkTools(
-      userId,
-      'native',
-      new Set(Object.keys(engineTools)),
-    )
-    const combinedTools: ToolSet = { ...engineTools, ...externalTools }
+    let combinedTools: ToolSet = {}
+    if (shareSiteContent) {
+      const aiToolsCfg = await rt.mcpManager.loadConfig()
+      const readableTiers = rt.toolEngine.resolveTiersForCaller(c.get('session'))
+      const engineTools = rt.toolEngine.toAiSdkTools(
+        { readableTiers, channel: 'native', userId },
+        aiToolsCfg.engineTools,
+      )
+      const externalTools = await rt.mcpManager.getEnabledSdkTools(
+        userId,
+        'native',
+        new Set(Object.keys(engineTools)),
+      )
+      combinedTools = { ...engineTools, ...externalTools }
+    }
 
     const release = rt.chatGate.acquire(userId)
     if (!release) {

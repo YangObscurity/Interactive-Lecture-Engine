@@ -1,3 +1,4 @@
+import { setByokContentSharing } from './contentSharing'
 /**
  * byokClient.ts — Browser-direct OpenAI-compatible BYOK configuration & request builder (P6, spec board §02 & §14).
  *
@@ -54,7 +55,7 @@ let lastVerifyError = ''
 let verifiedFingerprint = ''
 
 function fingerprint(c: Pick<ByokConfig, 'baseUrl' | 'apiKey' | 'model'>): string {
-  return `${c.baseUrl.trim()}|${c.apiKey.trim()}|${c.model.trim()}`
+  return JSON.stringify([c.baseUrl.trim(), c.apiKey.trim(), c.model.trim()])
 }
 
 export function isValidByokUrl(raw: string): boolean {
@@ -127,6 +128,7 @@ export function setByokVerifyState(status: ByokVerifyStatus, error = ''): void {
 }
 
 export function resetByokRuntimeForTest(): void {
+  setByokContentSharing(false)
   memoryConfig = null
   currentVerifyStatus = 'unverified'
   lastVerifyError = ''
@@ -156,6 +158,7 @@ export function writeByokConfig(patch: Partial<ByokConfig>): ByokConfig {
   const prev = readByokConfig()
   const next = sanitizeByokConfig({ ...prev, ...patch }, patch.remember ?? prev.remember)
   memoryConfig = next
+  if (!next.enabled || fingerprint(next) !== fingerprint(prev)) setByokContentSharing(false)
 
   if (next.remember) {
     if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
@@ -183,6 +186,7 @@ export function writeByokConfig(patch: Partial<ByokConfig>): ByokConfig {
 }
 
 export function clearByokConfig(): ByokConfig {
+  setByokContentSharing(false)
   memoryConfig = { ...EMPTY_BYOK_CONFIG }
   removeStoredByok()
   setByokVerifyState('unverified', '')
@@ -225,6 +229,7 @@ export interface OpenAiRequestInputs {
 export type { OpenAiHistoryTurn }
 
 export interface BuildOpenAiChatOptions {
+  allowSiteContent?: boolean
   actionId?: string
   lang?: PromptLang
   prompts?: CompanionPromptsFile
@@ -281,8 +286,9 @@ export function buildOpenAiInitialMessages(
   query: string,
   inputs: OpenAiRequestInputs,
   history: readonly OpenAiHistoryTurn[] = [],
-  options: Pick<BuildOpenAiChatOptions, 'actionId' | 'lang' | 'prompts'> = {},
+  options: Pick<BuildOpenAiChatOptions, 'actionId' | 'lang' | 'prompts' | 'allowSiteContent'> = {},
 ): OpenAiChatLoopMessage[] {
+  if (options.allowSiteContent !== true) return [{ role: 'user', content: query }]
   const assembled = assembleOpenAiMessages({
     prompts: options.prompts ?? getCompanionPrompts(),
     lang: options.lang ?? 'zh',
@@ -452,9 +458,9 @@ export function buildOpenAiChatRequest(
   history: readonly OpenAiHistoryTurn[] = [],
   options: BuildOpenAiChatOptions = {},
 ): { url: string; init: RequestInit } {
-  const messages =
-    options.messagesOverride ??
-    buildOpenAiInitialMessages(query, inputs, history, options)
+  const messages = options.allowSiteContent === true && options.messagesOverride
+    ? options.messagesOverride
+    : buildOpenAiInitialMessages(query, inputs, history, options)
 
   const payload: Record<string, unknown> = {
     model: cfg.model.trim(),
@@ -462,7 +468,7 @@ export function buildOpenAiChatRequest(
     stream_options: { include_usage: true },
     messages,
   }
-  if (options.tools && options.tools.length > 0) {
+  if (options.allowSiteContent === true && options.tools && options.tools.length > 0) {
     payload.tools = options.tools
   }
 
@@ -470,6 +476,9 @@ export function buildOpenAiChatRequest(
     url: buildOpenAiChatUrl(cfg.baseUrl),
     init: {
       method: 'POST',
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${cfg.apiKey.trim()}`,
@@ -497,6 +506,9 @@ export async function verifyByokConnection(
   try {
     const response = await fetchFn(buildOpenAiChatUrl(cfg.baseUrl), {
       method: 'POST',
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${cfg.apiKey.trim()}`,

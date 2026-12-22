@@ -98,6 +98,9 @@ describe('GET /api/health integration tests', () => {
         ai: 'off',
         notion: 'off',
       },
+      aiContentSharing: false,
+      aiFileUpload: false,
+      aiUploadMaxBytes: config.aiUploadMaxBytes,
       time: expect.any(String),
     })
     expect(Number.isNaN(Date.parse(body.time))).toBe(false)

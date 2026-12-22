@@ -49,6 +49,7 @@ function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     notionApiVersion: '2022-06-28',
     allowNonLoopback: false,
     logLevel: 'info',
+    aiShareSiteContent: true, // This suite exercises explicitly enabled context/tool features.
     aiProvider: 'openai',
     difyApiBase: 'https://api.dify.ai/v1',
     difyApiKey: null,

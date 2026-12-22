@@ -1,17 +1,17 @@
 import type { AppConfig } from '../../config/schema.js'
 import { HttpError } from '../../http/errors.js'
 import { type AiCallRecord, type AiRuntime, writeAiAccessLog } from './runtime.js'
-import { errorFrame, FrameBoundary, type SseErrorCode } from './sse.js'
+import { errorFrame, type SseErrorCode } from './sse.js'
 
 /** Converts upstream bytes into the frames forwarded to the browser. */
 export interface StreamAdapter {
   transform(chunk: Uint8Array): Uint8Array[]
-  /** Frames to append when the upstream ended normally. */
-  flush(): Uint8Array[]
   /** The upstream reported an error event or object inside an otherwise healthy stream. */
   sawUpstreamError(): boolean
-  /** Stop reading and close with an error frame (the adapter already saw a fatal upstream error). */
-  terminal(): boolean
+  /** The upstream reported protocol-level completion. */
+  completed(): boolean
+  /** Confirm a pending message-level end only after a clean transport EOF. */
+  finish(): boolean
 }
 
 export interface ProxyStreamArgs {
@@ -54,10 +54,8 @@ export async function proxyStream(a: ProxyStreamArgs): Promise<Response> {
   const ctrl = new AbortController()
   let cause: Cause | null = null
   let finished = false
-  let reading = false
   let streamCtl: ReadableStreamDefaultController<Uint8Array> | null = null
-  const boundary = new FrameBoundary()
-  const decoder = new TextDecoder()
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
 
   const finish = (outcome: string, ok: boolean | null, status: number): void => {
     if (finished) return
@@ -80,7 +78,7 @@ export async function proxyStream(a: ProxyStreamArgs): Promise<Response> {
     const ctl = streamCtl
     if (ctl) {
       try {
-        const frame = errorFrame(code, boundary.atBoundary)
+        const frame = errorFrame(code, true)
         ctl.enqueue(frame)
         record.bytesOut += frame.byteLength
         ctl.close()
@@ -89,112 +87,120 @@ export async function proxyStream(a: ProxyStreamArgs): Promise<Response> {
       }
     }
     finish(code, false, 200)
+    ctrl.abort()
+    void reader?.cancel().catch(() => {})
   }
 
   const abort = (why: Cause): void => {
     if (cause === null) cause = why
     ctrl.abort()
+    if (!streamCtl) void reader?.cancel().catch(() => {})
   }
-  const onClientAbort = (): void => abort('client_abort')
+  const onClientAbort = (): void => {
+    abort('client_abort')
+    void reader?.cancel().catch(() => {})
+    if (streamCtl && !finished) {
+      streamCtl.close()
+      finish('client_abort', null, 499)
+    }
+  }
 
   const firstTimer = setTimeout(() => abort('first_byte_timeout'), config.aiUpstreamTimeoutMs)
   const capTimer = setTimeout(() => {
     abort('stream_timeout')
-    // No read pending (consumer is slow or gone): close the stream here instead of waiting for pull().
-    if (!reading && streamCtl) failStream('stream_timeout')
+    if (streamCtl) failStream('stream_timeout')
   }, config.aiStreamMaxMs)
   if (a.clientSignal.aborted) abort('client_abort')
   else a.clientSignal.addEventListener('abort', onClientAbort, { once: true })
 
-  function failBeforeStream(): never {
-    if (cause === 'client_abort') finish('client_abort', null, 499)
-    else finish(cause === 'first_byte_timeout' ? 'upstream_timeout' : 'upstream_error', false, 502)
+  function failBeforeStream(): Response {
+    ctrl.abort()
+    void reader?.cancel().catch(() => {})
+    if (cause === 'client_abort') {
+      finish('client_abort', null, 499)
+      return new Response(null, { status: 499 })
+    }
+    finish(codeFor(), false, 502)
     throw new HttpError(502, 'ai_upstream_error')
   }
 
   let res: Response
+  if (ctrl.signal.aborted) return failBeforeStream()
   try {
-    res = await fetch(a.url, { method: 'POST', headers: a.headers, body: a.body, signal: ctrl.signal })
+    res = await fetch(a.url, { method: 'POST', headers: a.headers, body: a.body, signal: ctrl.signal, redirect: 'error' })
   } catch {
-    failBeforeStream()
+    return failBeforeStream()
   }
-  if (!res.ok || !res.body) {
+  if (!res.ok || !res.body || !res.headers.get('content-type')?.toLowerCase().startsWith('text/event-stream')) {
     void res.body?.cancel().catch(() => {})
-    failBeforeStream()
+    return failBeforeStream()
   }
 
-  const reader = res.body.getReader()
+  const upstream = res.body.getReader()
+  reader = upstream
   let first: Awaited<ReturnType<typeof reader.read>>
   try {
-    first = await reader.read()
+    first = await upstream.read()
   } catch {
-    failBeforeStream()
+    return failBeforeStream()
   }
-  // First byte (or clean end) arrived: the connect/first-byte timeout no longer applies.
+  if (first.done || ctrl.signal.aborted) {
+    void upstream.cancel().catch(() => {})
+    return failBeforeStream()
+  }
+  // The first body chunk arrived: the connect/first-byte timeout no longer applies.
   clearTimeout(firstTimer)
 
   const emit = (ctl: ReadableStreamDefaultController<Uint8Array>, chunks: Uint8Array[]): boolean => {
     for (const ch of chunks) {
       ctl.enqueue(ch)
       record.bytesOut += ch.byteLength
-      boundary.feed(decoder.decode(ch, { stream: true }))
     }
     return chunks.length > 0
   }
 
-  const endNormally = (ctl: ReadableStreamDefaultController<Uint8Array>): void => {
-    emit(ctl, adapter.flush())
-    ctl.close()
-    if (adapter.sawUpstreamError()) finish('upstream_error_event', false, 200)
-    else finish('ok', true, 200)
+  const relay = (ctl: ReadableStreamDefaultController<Uint8Array>, chunk: Uint8Array): boolean => {
+    const emitted = emit(ctl, adapter.transform(chunk))
+    if (adapter.completed() || adapter.sawUpstreamError()) {
+      ctl.close()
+      if (adapter.sawUpstreamError()) finish('upstream_error_event', false, 200)
+      else finish('ok', true, 200)
+      void upstream.cancel().catch(() => {})
+    }
+    return emitted
   }
 
   const body = new ReadableStream<Uint8Array>({
     start(ctl) {
       streamCtl = ctl
-      if (first.done) {
-        endNormally(ctl)
-        return
-      }
-      emit(ctl, adapter.transform(first.value))
-      if (adapter.terminal()) {
-        void reader.cancel().catch(() => {})
-        failStream('upstream_error')
+      try {
+        relay(ctl, first.value)
+      } catch {
+        failStream(codeFor())
       }
     },
     async pull(ctl) {
-      if (finished) return
-      reading = true
       try {
-        for (;;) {
-          const r = await reader.read()
+        while (!finished) {
+          const r = await upstream.read()
           if (finished) return
           if (r.done) {
-            endNormally(ctl)
+            if (adapter.finish()) {
+              ctl.close()
+              finish('ok', true, 200)
+            } else failStream('upstream_error')
             return
           }
-          if (emit(ctl, adapter.transform(r.value))) {
-            if (adapter.terminal()) {
-              void reader.cancel().catch(() => {})
-              failStream('upstream_error')
-            }
-            return
-          }
+          if (relay(ctl, r.value)) return
         }
       } catch {
-        if (cause === 'client_abort') {
-          finish('client_abort', null, 200)
-        } else {
-          failStream(codeFor())
-        }
-      } finally {
-        reading = false
+        if (!finished) failStream(codeFor())
       }
     },
     cancel() {
       abort('client_abort')
-      void reader.cancel().catch(() => {})
-      finish('client_abort', null, 200)
+      void upstream.cancel().catch(() => {})
+      finish('client_abort', null, 499)
     },
   })
 

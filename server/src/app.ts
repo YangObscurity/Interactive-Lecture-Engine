@@ -184,7 +184,9 @@ export function createApp(config: AppConfig, db: Db, options: AppOptions = {}): 
 
   // 2. Request body limit:
   // Standard routes: 256 KB (262144 bytes)
-  // Upload route (/api/ai/upload): config.aiUploadMaxBytes (default 20 MB)
+  // Upload route: the advertised file limit plus a bounded multipart envelope.
+  // The upload handler separately enforces the exact file size (default 20 MiB).
+  const uploadBodyMaxBytes = config.aiUploadMaxBytes + 16 * 1024
   const standardLimitMiddleware = bodyLimit({
     maxSize: 256 * 1024,
     onError: (c) => {
@@ -195,7 +197,7 @@ export function createApp(config: AppConfig, db: Db, options: AppOptions = {}): 
   })
 
   const uploadLimitMiddleware = bodyLimit({
-    maxSize: config.aiUploadMaxBytes,
+    maxSize: uploadBodyMaxBytes,
     onError: (c) => {
       c.header('Date', new Date().toUTCString())
       c.header('Connection', 'close')
@@ -210,7 +212,7 @@ export function createApp(config: AppConfig, db: Db, options: AppOptions = {}): 
 
     if (isUpload) {
       const cl = c.req.header('content-length')
-      if (cl && Number(cl) > config.aiUploadMaxBytes) {
+      if (cl && Number(cl) > uploadBodyMaxBytes) {
         c.header('Date', new Date().toUTCString())
         c.header('Connection', 'close')
         return c.json({ error: 'payload_too_large' }, 413)

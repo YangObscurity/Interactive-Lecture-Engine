@@ -42,13 +42,13 @@ afterEach(() => {
 })
 
 describe('CONFIG_SCHEMA invariants', () => {
-  it('defines all 57 settings with unique names, descriptions, and safe secret defaults', () => {
-    expect(CONFIG_SCHEMA).toHaveLength(57)
+  it('defines all 59 settings with unique names, descriptions, and safe secret defaults', () => {
+    expect(CONFIG_SCHEMA).toHaveLength(59)
 
     const names = new Set(CONFIG_SCHEMA.map((s) => s.name))
     const configKeys = new Set(CONFIG_SCHEMA.map((s) => s.configKey))
-    expect(names.size).toBe(57)
-    expect(configKeys.size).toBe(57)
+    expect(names.size).toBe(59)
+    expect(configKeys.size).toBe(59)
 
     for (const spec of CONFIG_SCHEMA) {
       expect(spec.description.length).toBeGreaterThan(0)
@@ -283,8 +283,10 @@ describe('loadConfig defaults, precedence, and validation', () => {
       allowNonLoopback: false,
       logLevel: 'info',
       aiProvider: 'off',
+      aiShareSiteContent: false,
       difyApiBase: 'https://api.dify.ai/v1',
       difyApiKey: null,
+      difyFinalMessageMode: 'auto',
       openaiApiBase: 'https://api.openai.com/v1',
       openaiApiKey: null,
       openaiModel: 'gpt-4o-mini',

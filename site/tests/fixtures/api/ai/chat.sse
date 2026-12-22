@@ -14,3 +14,5 @@ data: {"event":"agent_message","task_id":"task_fixture","id":"{{message_id}}","m
 data: {"event":"message","task_id":"task_fixture","id":"{{message_id}}","message_id":"{{message_id}}","conversation_id":"{{conversation_id}}","answer":"\n回答结束。","created_at":1763280002}
 
 data: {"event":"message_end","task_id":"task_fixture","id":"{{message_id}}","message_id":"{{message_id}}","conversation_id":"{{conversation_id}}","metadata":{"usage":{"prompt_tokens":420,"completion_tokens":96,"total_tokens":516,"latency":1.23}}}
+
+: end of fixture

@@ -1,8 +1,18 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import * as mod from '../../docs/.vitepress/plugins/apiModePlugin.mjs'
 import type { ApiHandler, ApiHandlerOptions } from '../../docs/.vitepress/plugins/apiModePlugin.mjs'
+import { useDifyChat } from '../../docs/.vitepress/theme/components/ai/useDifyChat'
+import { clearByokConfig } from '../../docs/.vitepress/theme/components/ai/byokClient'
+import { setProxyContentCapabilities } from '../../docs/.vitepress/theme/components/ai/contentSharing'
+
+vi.mock('../../docs/.vitepress/theme/debug/flags', () => ({ isEnabled: () => false }))
+
+afterEach(() => {
+  clearByokConfig()
+  setProxyContentCapabilities(null)
+})
 
 type Handler = ApiHandler
 
@@ -77,7 +87,33 @@ describe('mock mode', () => {
     expect(r.status).toBe(200)
     const body = (await r.json()) as { ok: boolean; mode: string }
     expect(body).toMatchObject({ ok: true, mode: 'mock' })
+    expect(body).toMatchObject({ aiContentSharing: false, aiFileUpload: false, aiUploadMaxBytes: 20 * 1024 * 1024 })
     expect(s.logs.at(-1)).toMatch(/^\[api:mock\] GET \/api\/health 200 \d+ms scenario=default$/)
+  })
+
+  it('supports the real chat consumer with its default query-only health contract', async () => {
+    // Consume the actual handler response unchanged: a successful endpoint alone is not compatibility.
+    const health = await (await fetch(`${s.url}/api/health`)).json()
+    setProxyContentCapabilities(health)
+    const requests: Array<Record<string, unknown>> = []
+    const chat = useDifyChat({
+      adapter: 'proxy', fallbackToMock: false, timeoutMs: 0,
+      initialConversationId: 'synthetic-previous-conversation',
+      defaultInputs: { current_lecture: 'SYN-L01', outline: 'SYNTHETIC_PRIVATE_OUTLINE' },
+      fetchFn: (async (input, init) => {
+        expect(String(input)).toBe('/api/ai/chat')
+        requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return fetch(`${s.url}${String(input)}`, init)
+      }) as typeof fetch,
+    })
+    const outcome = await chat.sendMessage('Synthetic explicit current query')
+    expect(outcome?.ok).toBe(true)
+    expect(outcome?.isMock).toBe(false)
+    expect(outcome?.assistantMessage.content).toContain('Synthetic explicit current query')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({ query: 'Synthetic explicit current query', inputs: {}, conversation_id: '' })
+    expect(requests[0]).not.toHaveProperty('files')
+    expect(JSON.stringify(requests)).not.toContain('SYNTHETIC_PRIVATE_OUTLINE')
   })
 
   it('PATCH progress is reflected by GET progress', async () => {

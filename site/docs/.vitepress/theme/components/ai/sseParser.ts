@@ -39,7 +39,7 @@ export type ParsedSseEvent =
       reason: string
     }
   | {
-      type: 'delta'
+      type: 'delta' | 'replace'
       text: string
       conversationId?: string
       messageId?: string
@@ -75,6 +75,8 @@ interface RawSsePayload {
   ms?: number
   conversation_id?: string
   message_id?: string
+  task_id?: string
+  workflow_run_id?: string
   answer?: string
   thought?: string
   tool?: string
@@ -85,6 +87,9 @@ interface RawSsePayload {
   status?: number
   metadata?: {
     usage?: SseUsage
+  }
+  data?: {
+    status?: string
   }
   choices?: Array<{
     delta?: {
@@ -111,13 +116,42 @@ export interface SseParser {
   sawError(): boolean
 }
 
-export function createSseParser(): SseParser {
+function isSameDifyMessage(before: RawSsePayload, after: RawSsePayload): boolean {
+  return (['task_id', 'conversation_id', 'message_id'] as const).every((field) => {
+    const first = before[field]
+    const second = after[field]
+    return !first || !second || first === second
+  })
+}
+
+function difyText(payload: RawSsePayload, type: 'delta' | 'replace', text: string): ParsedSseEvent {
+  return { type, text, conversationId: payload.conversation_id, messageId: payload.message_id }
+}
+
+export function createSseParser(agentFinalMessageIsSnapshot = false): SseParser {
   let lineBuffer = ''
+  let skipLeadingLf = false
   let eventName = ''
   let dataLines: string[] = []
+  let lastAgentDelta: RawSsePayload | undefined
+  let pendingAgentFinal: (RawSsePayload & { answer: string }) | undefined
   let openAiUsage: SseUsage | undefined
   let doneEmitted = false
   let errorSeen = false
+  let workflowSeen = false
+  let workflowSucceeded = false
+  let messageEnd: RawSsePayload | undefined
+
+  function completeDifyMessage(): ParsedSseEvent[] {
+    if (!messageEnd || errorSeen || doneEmitted || (workflowSeen && !workflowSucceeded)) return []
+    doneEmitted = true
+    return [{
+      type: 'done',
+      conversationId: messageEnd.conversation_id,
+      messageId: messageEnd.message_id,
+      usage: messageEnd.metadata?.usage ?? openAiUsage,
+    }]
+  }
 
   function resetFrame(): void {
     eventName = ''
@@ -139,6 +173,7 @@ export function createSseParser(): SseParser {
     }
 
     if (payloadRaw === '[DONE]') {
+      if (workflowSeen || doneEmitted || errorSeen) return []
       doneEmitted = true
       return [{ type: 'done', usage: openAiUsage }]
     }
@@ -154,7 +189,7 @@ export function createSseParser(): SseParser {
       return []
     }
 
-    const ev = (parsed.event || currentEvent || '').trim()
+    const ev = (typeof parsed.event === 'string' ? parsed.event : currentEvent).trim()
 
     if (parsed.usage && typeof parsed.usage === 'object') {
       openAiUsage = parsed.usage
@@ -163,6 +198,7 @@ export function createSseParser(): SseParser {
     // Upstream error (Dify event: error or OpenAI {"error": ...})
     if (ev === 'error' || parsed.error) {
       errorSeen = true
+      doneEmitted = false
       const errObj = typeof parsed.error === 'object' && parsed.error !== null ? parsed.error : null
       const msg =
         (errObj?.message) ||
@@ -175,6 +211,31 @@ export function createSseParser(): SseParser {
         code: errObj?.code || parsed.code,
         status: errObj?.status || parsed.status,
       }]
+    }
+
+    // Chatflow may finish its message before the workflow fails or stops. Neither order of
+    // successful workflow_finished/message_end is privileged; both complete frames are needed.
+    // Missing workflow_started is not evidence of a direct reply. Observe identity without
+    // consuming the frame: message, message_end and custom answers still need normal dispatch.
+    if (ev === 'node_started' || ev === 'node_finished' ||
+        (typeof parsed.workflow_run_id === 'string' && parsed.workflow_run_id.trim() !== '')) {
+      workflowSeen = true
+      if (!workflowSucceeded) doneEmitted = false
+    }
+    if (ev === 'workflow_started' || ev === 'workflow_paused') {
+      workflowSeen = true
+      doneEmitted = false
+      return []
+    }
+    if (ev === 'workflow_finished') {
+      workflowSeen = true
+      if (parsed.data?.status !== 'succeeded') {
+        errorSeen = true
+        doneEmitted = false
+        return [{ type: 'error', code: 'upstream_error', message: 'The AI workflow did not finish successfully.' }]
+      }
+      workflowSucceeded = true
+      return completeDifyMessage()
     }
 
     // Native tool_call progress event emitted by lecture-api (WP-K2)
@@ -201,34 +262,30 @@ export function createSseParser(): SseParser {
       }]
     }
 
-    // Dify message / agent_message frame
-    if (typeof parsed.answer === 'string') {
-      const out: ParsedSseEvent[] = [{
-        type: 'delta',
-        text: parsed.answer,
-        conversationId: parsed.conversation_id,
-        messageId: parsed.message_id,
-      }]
+    if (ev === 'message_end' || typeof parsed.answer === 'string') {
+      const out: ParsedSseEvent[] = []
+      const answer = parsed.answer
+      const hasExplicitSnapshot = ev === 'message_replace' ||
+        (ev === 'message_end' && typeof answer === 'string' && answer.length > 0)
+      // The proxy tags Dify Agent streams, whose closing message is a snapshot.
+      // Wait for message_end so an ordinary message elsewhere retains delta semantics.
+      if (pendingAgentFinal && !hasExplicitSnapshot) {
+        const matchesEnd = ev === 'message_end' && isSameDifyMessage(pendingAgentFinal, parsed)
+        out.push(difyText(pendingAgentFinal, matchesEnd ? 'replace' : 'delta', pendingAgentFinal.answer))
+      }
+      pendingAgentFinal = undefined
+      if (typeof answer === 'string' && (ev !== 'message_end' || hasExplicitSnapshot)) {
+        if (agentFinalMessageIsSnapshot && lastAgentDelta && !doneEmitted &&
+            ev === 'message' && isSameDifyMessage(lastAgentDelta, parsed)) {
+          pendingAgentFinal = { ...parsed, answer }
+        } else out.push(difyText(parsed, hasExplicitSnapshot ? 'replace' : 'delta', answer))
+        lastAgentDelta = ev === 'agent_message' ? parsed : undefined
+      }
       if (ev === 'message_end') {
-        doneEmitted = true
-        out.push({
-          type: 'done',
-          conversationId: parsed.conversation_id,
-          messageId: parsed.message_id,
-          usage: parsed.metadata?.usage ?? openAiUsage,
-        })
+        messageEnd = parsed
+        out.push(...completeDifyMessage())
       }
       return out
-    }
-
-    if (ev === 'message_end') {
-      doneEmitted = true
-      return [{
-        type: 'done',
-        conversationId: parsed.conversation_id,
-        messageId: parsed.message_id,
-        usage: parsed.metadata?.usage ?? openAiUsage,
-      }]
     }
 
     // OpenAI Chat Completions SSE delta frame
@@ -285,31 +342,26 @@ export function createSseParser(): SseParser {
 
   return {
     feed(chunk: string): ParsedSseEvent[] {
-      const normalized = chunk.replace(/\r\n/g, '\n')
-      lineBuffer += normalized
+      if (!chunk) return []
+      if (skipLeadingLf && chunk.startsWith('\n')) chunk = chunk.slice(1)
+      skipLeadingLf = chunk.endsWith('\r')
+      const lines = (lineBuffer + chunk).split(/\r\n|\r|\n/)
+      lineBuffer = lines.pop() ?? ''
       const out: ParsedSseEvent[] = []
-      let idx = lineBuffer.indexOf('\n')
-      while (idx !== -1) {
-        const line = lineBuffer.slice(0, idx)
-        lineBuffer = lineBuffer.slice(idx + 1)
-        processCompleteLine(line, out)
-        idx = lineBuffer.indexOf('\n')
-      }
+      for (const line of lines) processCompleteLine(line, out)
       return out
     },
     flush(): ParsedSseEvent[] {
-      const out: ParsedSseEvent[] = []
-      if (lineBuffer.length > 0) {
-        processCompleteLine(lineBuffer, out)
-        lineBuffer = ''
-      }
-      out.push(...dispatchFrame())
-      // Do NOT synthesize 'done' purely from openAiUsage without explicit [DONE] or message_end:
-      // an upstream connection cut after sending usage must still be treated as incomplete (D-07).
-      return out
+      // A valid JSON data line is not a complete SSE event without its blank separator.
+      // A cut-off trailing event may contain a workflow failure, even after message_end.
+      if (lineBuffer || dataLines.length > 0 || eventName) doneEmitted = false
+      lineBuffer = ''
+      resetFrame()
+      pendingAgentFinal = undefined
+      return []
     },
     sawDone(): boolean {
-      return doneEmitted
+      return doneEmitted && !errorSeen
     },
     sawError(): boolean {
       return errorSeen

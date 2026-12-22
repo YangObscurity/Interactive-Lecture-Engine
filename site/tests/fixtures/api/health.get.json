@@ -3,5 +3,8 @@
   "service": "lecture-api (fixture)",
   "version": "fixture-1",
   "checks": { "db": "ok", "ai": "ok", "notion": "ok" },
+  "aiContentSharing": false,
+  "aiFileUpload": false,
+  "aiUploadMaxBytes": 20971520,
   "time": "2026-11-16T08:00:00.000Z"
 }

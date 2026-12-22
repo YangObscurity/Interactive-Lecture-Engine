@@ -43,13 +43,14 @@ async function buildAiToolsPayload(config: AppConfig, rt: AiRuntime) {
 
   return {
     mcpEndpoint: {
-      enabled: Boolean(config.aiMcpToken && config.aiMcpToken.trim() !== ''),
+      enabled: config.aiShareSiteContent === true && Boolean(config.aiMcpToken && config.aiMcpToken.trim() !== ''),
       path: '/api/mcp',
     },
     engineTools,
     mcpServers,
     settings: {
       provider: config.aiProvider,
+      contentSharing: config.aiShareSiteContent === true,
       maxSteps: config.aiToolMaxSteps,
       timeoutMs: config.aiToolTimeoutMs,
       maxResultBytes: config.aiToolMaxResultBytes,

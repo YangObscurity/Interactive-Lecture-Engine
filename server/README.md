@@ -24,11 +24,12 @@
 - **AI 伴读问答与会话 API** (`/api/db/sessions`, `/api/db/messages`)：支持多端对话会话与消息持久化、按讲次（`lecture_id`）与分组（`group_id`）归档、新建消息自动更新会话更新时间（`updated_at`）、单会话级联清理以及多用户严格数据隔离。
 - **考点复习清单 API** (`/api/db/review-checklists` 与别名 `/api/db/checklist`)：支持单项与批量（1–200 项原子提交）考点生成、按优先级与创建时间排序、标记完成状态与删除。
 - **AI 伴读流式代理 API** (`/api/ai/chat`, `/api/ai/upload`)：
-  - `/api/ai/chat`：流式 SSE 反向代理。抹除客户端传入的 Authorization 请求头，强制覆写 `user` 字段为经过认证的用户 ID；`inputs`/`files`/`conversation_id` 按白名单与归属校验；原生支持 Dify SSE 流直通以及 OpenAI SSE 流转换（映射为 `agent_message` 与 `message_end` 事件）；客户端断开时主动取消上游请求；流开始前的上游失败统一返回 `502`，流开始后的失败写一个 `event: error` 帧（见契约 §5.2）。
-  - `/api/ai/upload`：课件与图片（PDF、Office、PNG/JPEG/GIF/WEBP、纯文本）按内容签名校验后转发至 Dify。受 `AI_UPLOAD_MAX_BYTES`（默认 20 MB）限制；**请求体在内存中整包缓冲**（`formData()`），不是流式转发，因为要先读文件头做魔数校验；缓冲的风险由 20 MB 上限与每用户 1 个并发上传限制。
+  - `/api/ai/chat`：流式 SSE 反向代理。抹除客户端传入的 Authorization 请求头；Dify 默认每次使用新的随机 `user` 并忽略旧 `conversation_id`，只有显式启用 `AI_SHARE_SITE_CONTENT=true` 才使用经过认证的用户 ID 并按归属校验复用会话；`inputs`/`files` 按共享策略与白名单校验；原生支持 Dify SSE 流直通以及 OpenAI SSE 流转换（映射为 `agent_message` 与 `message_end` 事件）；客户端断开时主动取消上游请求；流开始前的上游失败统一返回 `502`，流开始后的失败写一个 `event: error` 帧（见契约 §5.2）。
+  - `/api/ai/upload`：课件与图片（PDF、Office、PNG/JPEG/GIF/WEBP、纯文本）按内容签名校验后转发至 Dify。文件受 `AI_UPLOAD_MAX_BYTES`（默认 20 MiB）限制；multipart 请求体另有 16 KiB 封装余量，保证恰好达到文件上限时仍可上传。**请求体在内存中整包缓冲**（`formData()`），不是流式转发，因为要先读文件头做魔数校验；总请求体和每用户 1 个并发上传均受限。
   - **每用户限流**（进程内存，重启清零）：AI 每分钟、每日、并发流；写请求每分钟。`AUTH_ADAPTER=none` 时 AI 路由默认关闭（`AI_ALLOW_ANONYMOUS=true` 才开放）。每次 AI 调用一行结构化访问日志（哈希用户 ID，不含提示词与密钥）。
 - **身份认证与账户自助 API** (`/api/auth/*`, `/api/me/*`)：支持 `none`、`trusted-header`、`local`（邮箱密码与原生 WebAuthn Passkey，HttpOnly Cookie 会话）与 `hybrid`（网关头优先、本地会话回落）四种适配器。公开只读 `/api/auth/session` 返回当前身份摘要；`/api/auth/status`、`/api/auth/methods`、`/api/auth/bootstrap`、`/api/auth/login`、`/api/auth/logout` 与 `/api/auth/methods/passkey/login/*` 负责认证生命周期；`/api/me/*` 提供个人学习概览、JSON 导出、改密、Passkey 凭据与多端会话管理。
 - **管理端与后台运维 API** (`/api/admin/*`)：按角色分层开放。`author` 与 `admin` 可访问内容概览、契约检查、图包清单、站点文案与 AI 伴读提示词（`/api/admin/overview`, `/checks`, `/figures`, `/texts`, `/companion`）；`admin` 独占系统健康检查、AI 工具开关与外部 MCP 发现、用户角色与状态管理、访问档与外观设置、运行状态与内存日志、备份快照创建与只读校验（`npm run db:backup` / `npm run db:restore`），以及在线数据库引擎探测、迁移、热切换、跨库迁移与 6 张白名单表 CRUD（`/api/admin/health`, `/ai-tools`, `/users`, `/access`, `/look`, `/runtime`, `/logs`, `/backups`, `/db`）。修改构建输入类设置后会写入 `site_settings`（挂载可写 `CONTENT_DIR` 时同步写盘），并返回非阻塞的 `rebuild_required` 提示。
+
 ### Dashboard backups and credential updates
 
 Set `BACKUP_DIR` in the server process environment to an absolute directory for Dashboard archives; the default is `server/backups`. Newly created directories use mode `0700`, and snapshot/checksum files use `0600` on systems with POSIX permissions. Existing directory permissions are retained. Snapshots include application settings, progress and AI messages and must be stored privately; the user summary excludes password hashes, credentials and session tokens.
@@ -250,8 +251,10 @@ npm run db:reassign -- --from <源用户ID> --to <目标用户ID> [--yes]
 | `ALLOW_NON_LOOPBACK`| boolean| `false` | 否 | 否 | 是否允许在 trusted-header 模式下绑定非回环地址 |
 | `LOG_LEVEL` | enum | `info` | 否 | 否 | 日志级别（`debug`, `info`, `warn`, `error`） |
 | `AI_PROVIDER` | enum | `off` | 否 | 否 | AI 伴读服务提供商（`off`, `dify`, `openai`） |
+| `AI_SHARE_SITE_CONTENT` | boolean | `false` | 否 | 否 | Explicit permission to send site context, prompts, history, files and reading/MCP results to the configured AI service. |
 | `DIFY_API_BASE` | url | `https://api.dify.ai/v1` | 否 | 否 | Dify API 基础 URL |
 | `DIFY_API_KEY` | string | - | 是(dify) | 是 | Dify API 鉴权密钥（Bearer 格式） |
+| `DIFY_FINAL_MESSAGE_MODE` | enum | `auto` | 否 | 否 | `auto` 在实际 Dify 聊天时缓存读取 `GET /info`（仅发送应用认证，不发送对话内容），识别新版 Agent 的结尾全文；`snapshot` 明确指定全文，`delta` 明确保留增量。两种显式设置均跳过探测。 |
 | `OPENAI_API_BASE` | url | `https://api.openai.com/v1` | 否 | 否 | OpenAI API 基础 URL |
 | `OPENAI_API_KEY` | string | - | 是(openai) | 是 | OpenAI API 鉴权密钥 |
 | `OPENAI_MODEL` | string | `gpt-4o-mini` | 否 | 否 | OpenAI 模型名称 |
@@ -279,7 +282,37 @@ npm run db:reassign -- --from <源用户ID> --to <目标用户ID> [--yes]
 
 ---
 
+## AI content sharing
+
+`AI_SHARE_SITE_CONTENT=false` is the default, including when a Dify/OpenAI key is configured. The proxy sends only the current deliberately entered query. It does not load site prompts for that request, attach lecture metadata or selection, enable reading or external MCP tools, mint a tool ticket, or forward uploaded files. Existing Dify conversation ids are ignored and each request uses a new provider identity, so disabling sharing cannot silently resume previously shared context. Explicit content actions and file uploads return `403 ai_content_sharing_disabled`.
+
+To use a selected self-hosted or external AI service with site material, set `AI_SHARE_SITE_CONTENT=true` in the server configuration and restart. This authorizes prompts, lecture context, selections, earlier provider conversation context, chosen files and enabled reading/MCP tool results to reach that configured service. The interface displays this expanded scope. Credentials alone do not grant it. Requests refuse redirects instead of forwarding a query or file to another endpoint.
+
+Browser-direct BYOK has a separate visible consent checkbox. It starts off, is held only in memory for the current browser session, and is invalidated when the endpoint, key or model changes. Without that consent, only the current query is sent: no site prompts, transcript, tool catalogue or tool results. The same-origin reading REST endpoints remain available to an authenticated reader; the client can pass their results to BYOK only after consent. This lets a reader explicitly select their own service without silently changing the proxy operator's policy.
+
+The local Author Mode concept generator follows the same boundary. Before generating through browser BYOK, enable its content-sharing checkbox in the companion chat; closing the author panel returns to that control. Generation can then use the selected text, lecture context and site prompts. Changing the service or revoking consent also stops any later model retry. For a model called by the VitePress dev server, set `AI_SHARE_SITE_CONTENT=true` in **that dev process's environment**; the API server's `.env` is not automatically its configuration. A supplied model key or request-level BYOK object alone cannot enable context sharing. Local manual edits and already-generated, validated draft saves remain available without a model call. Both model paths refuse redirects.
+
+Upgrade the frontend and backend together to restore proxy chat with this privacy contract. `GET /api/health` advertises `aiContentSharing`, `aiFileUpload` and `aiUploadMaxBytes`. A frontend connected to an old backend that does not declare its sharing policy refuses proxy chat until the backend is updated or the connection refreshed. Upload is offered only for an explicitly enabled Dify backend, uses its declared byte limit (default 20 MiB), and attaches the returned file id to a real chat request; an upload receipt alone is not reported as completed analysis. These controls govern this application; they cannot erase data already sent to a provider or change a provider's own storage policy.
+
+## AI streaming completion
+
+The frontend and server use complete SSE events: a JSON data line without its closing blank line is an incomplete frame. Neither an upstream EOF nor token usage alone manufactures a successful answer.
+
+For a workflow-backed Dify reply, success requires both `message_end` and `workflow_finished` with `data.status = "succeeded"`. Either terminal order is accepted. A failed, stopped or otherwise unconfirmed workflow result is unsuccessful; a paused workflow is incomplete until it finishes. The message text remains visible as a draft and the failed/incomplete turn is not saved to conversation history.
+
+An explicit `node_started`/`node_finished` event or a nonempty `workflow_run_id` establishes workflow evidence even if `workflow_started` was omitted. Clean EOF cannot replace the missing successful workflow terminal. A failed node may be handled by the workflow, so its status alone does not reject a reply that later receives both successful completion terminals.
+
+The existing cached `/info` lookup distinguishes known Agent, legacy Agent and Chatbot modes, whose complete `message_end` can close the proxy without waiting for the provider connection to close. An unclassified stream with explicit `agent_message` events retains that legacy Agent behavior unless workflow events have been observed. Chatflow and unclassified message-only streams keep a pending `message_end`, so a later workflow failure is still read even when `workflow_started` was omitted. A Chatflow moderation/annotation reply that runs no workflow succeeds after a complete `message_end` and clean transport EOF. These rules follow the [Dify streaming event contract](https://docs.dify.ai/en/api-reference/guides/streaming).
+
+The PR41 answer rules are unchanged: known new Agent final messages are snapshots, explicit `DIFY_FINAL_MESSAGE_MODE=snapshot`/`delta` overrides skip metadata lookup, and unknown message deltas—including identical repeated text—remain deltas. Answer text is never used to guess the protocol or remove repetitions.
+
+The native OpenAI path reads on downstream demand and requires a successful SDK finish event. Incomplete EOF, provider errors and timeouts produce an error rather than a synthetic `message_end`. Cancellation and disconnect cancel the upstream reader and release the concurrency slot; a slow or abandoned reader cannot retain the slot beyond the stream cap. Provider redirects remain blocked.
+
+On the frontend, terminal events collect usage but do not call `onFinish` immediately. The callback runs once after the read is verified and cancellation is checked. Stopping a turn cancels a pending reader and marks the draft incomplete, including when a message-level terminal was already received. This prevents a cancelled turn from being displayed or persisted as successful. Deploy the paired server and frontend changes together; the previous consumer treats `message_end` as immediate success.
+
 ## AI tools
+
+Native AI tools and the external MCP endpoint require `AI_SHARE_SITE_CONTENT=true`; otherwise no tools are offered to the model and `/api/mcp` returns `403 ai_content_sharing_disabled`.
 
 `lecture-api` 内置 5 个只读工具（`search_concepts`、`get_concept`、`get_concept_graph`、`search_lectures`、`get_lecture_summary`），统一从 `SITE_DIST_DIR`（默认 `../site/docs/.vitepress/dist`）按文件 `mtime` 热加载构建产物 `tools/tiers.json` 及各访问档下的 `concepts.json` / `lectures.json`，并通过三条通道对外提供服务：
 
