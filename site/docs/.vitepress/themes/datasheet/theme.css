@@ -120,3 +120,6 @@
 [data-lec-theme='datasheet'] .hrn-section .hrn-empty {
   border-radius: var(--lec-radius-1);
 }
+[data-lec-theme='datasheet'] .hrn-section .hrn-more-btn {
+  font-family: var(--lec-font-mono);
+}

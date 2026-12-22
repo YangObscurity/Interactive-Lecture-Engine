@@ -13,7 +13,7 @@ import { useT } from '../../i18n/useT.ts'
 import { pad2 } from '../map/atlas/model'
 import type { ProgressStatus } from '../progress/types'
 import { buildReadyNodes, filterReadyGroups } from './readyNodes'
-import type { DifficultyFilter, DifficultyLevel, ReadyNodeItem } from './readyNodes'
+import type { DifficultyBucketKey, DifficultyFilter, DifficultyGroup, DifficultyLevel, ReadyNodeItem } from './readyNodes'
 
 const props = defineProps<{
   curriculum: CurriculumData | null
@@ -24,11 +24,32 @@ const props = defineProps<{
 const { t } = useT()
 const rootLang = getRootLang()
 
+const BAND_INITIAL_LIMIT = 6
 const selectedDiff = ref<DifficultyFilter>('all')
+const expandedBands = ref<Record<string, boolean>>({})
 const summary = computed(() =>
   buildReadyNodes(props.progressReady ? props.curriculum : null, props.statusOf),
 )
 const visibleGroups = computed(() => filterReadyGroups(summary.value, selectedDiff.value))
+
+function isBandExpanded(key: DifficultyBucketKey): boolean {
+  return expandedBands.value[String(key)] === true
+}
+
+function toggleBand(key: DifficultyBucketKey): void {
+  const k = String(key)
+  expandedBands.value = { ...expandedBands.value, [k]: !expandedBands.value[k] }
+}
+
+function displayedItems(band: DifficultyGroup): ReadyNodeItem[] {
+  return isBandExpanded(band.key) || band.items.length <= BAND_INITIAL_LIMIT
+    ? band.items
+    : band.items.slice(0, BAND_INITIAL_LIMIT)
+}
+
+function hiddenCount(band: DifficultyGroup): number {
+  return Math.max(0, band.items.length - BAND_INITIAL_LIMIT)
+}
 const isAllDone = computed(
   () =>
     summary.value.eligibleTotal > 0 &&
@@ -136,7 +157,7 @@ function formatCode(item: ReadyNodeItem): string {
 
           <div class="hrn-grid">
             <a
-              v-for="item in band.items"
+              v-for="item in displayedItems(band)"
               :key="item.id"
               :href="withBase(item.link)"
               class="hrn-card"
@@ -168,6 +189,29 @@ function formatCode(item: ReadyNodeItem): string {
               </div>
             </a>
           </div>
+
+          <div
+            v-if="hiddenCount(band) > 0"
+            class="hrn-more-divider"
+            :data-diff-more="String(band.key)"
+          >
+            <button
+              type="button"
+              class="hrn-filter-btn hrn-more-btn"
+              :data-diff-expand="String(band.key)"
+              :aria-expanded="isBandExpanded(band.key)"
+              @click="toggleBand(band.key)"
+            >
+              <span>
+                {{
+                  isBandExpanded(band.key)
+                    ? t('home.ready.collapseMore')
+                    : t('home.ready.expandMore', { n: hiddenCount(band) })
+                }}
+              </span>
+              <span aria-hidden="true">{{ isBandExpanded(band.key) ? '▴' : '▾' }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </template>
@@ -182,8 +226,15 @@ function formatCode(item: ReadyNodeItem): string {
   </section>
 </template>
 
-<style scoped>
-.hrn-section {
+<style>
+.hrn-section,
+.hrn-bands,
+.hrn-band,
+.hrn-grid,
+.hrn-card,
+.hrn-card-code-wrap,
+.hrn-card-main,
+.hrn-card-title {
   min-width: 0;
 }
 
@@ -191,8 +242,8 @@ function formatCode(item: ReadyNodeItem): string {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--lec-space-2, 8px);
-  margin-bottom: var(--lec-space-5, 24px);
+  gap: var(--lec-space-2);
+  margin-bottom: var(--lec-space-5);
 }
 
 .hrn-filter-btn {
@@ -202,8 +253,8 @@ function formatCode(item: ReadyNodeItem): string {
   min-height: 32px;
   max-width: 100%;
   padding: 4px 11px;
-  border: var(--lec-line-hair, 1px) solid var(--lec-border);
-  border-radius: var(--lec-radius-1, 4px);
+  border: var(--lec-line-hair) solid var(--lec-border);
+  border-radius: var(--lec-radius-1);
   background: var(--lec-surface);
   color: var(--lec-text);
   font-family: var(--lec-font-heading);
@@ -215,6 +266,12 @@ function formatCode(item: ReadyNodeItem): string {
     border-color var(--lec-dur-fast) var(--lec-ease-out),
     color var(--lec-dur-fast) var(--lec-ease-out),
     background-color var(--lec-dur-fast) var(--lec-ease-out);
+}
+
+.hrn-more-btn {
+  border-style: dashed;
+  color: var(--lec-text-muted);
+  font-size: 12px;
 }
 
 .hrn-filter-btn:where(:hover:not(:disabled)) {
@@ -240,7 +297,7 @@ function formatCode(item: ReadyNodeItem): string {
 
 .hrn-filter-btn:focus-visible,
 .hrn-card:focus-visible {
-  outline: var(--lec-line-heavy, 2px) solid var(--lec-accent);
+  outline: var(--lec-line-heavy) solid var(--lec-accent);
   outline-offset: 2px;
 }
 
@@ -254,10 +311,20 @@ function formatCode(item: ReadyNodeItem): string {
   color: var(--lec-bg);
 }
 
-.hrn-filter-count {
+.hrn-filter-count,
+.hrn-band-count,
+.hrn-card-code,
+.hrn-card-min {
   font-family: var(--lec-font-mono);
-  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
+}
+
+.hrn-filter-count,
+.hrn-card-min {
+  font-size: 11.5px;
+}
+
+.hrn-filter-count {
   color: inherit;
   font-weight: 400;
 }
@@ -265,12 +332,7 @@ function formatCode(item: ReadyNodeItem): string {
 .hrn-bands {
   display: flex;
   flex-direction: column;
-  gap: var(--lec-space-5, 24px);
-  min-width: 0;
-}
-
-.hrn-band {
-  min-width: 0;
+  gap: var(--lec-space-5);
 }
 
 .hrn-band-head {
@@ -278,20 +340,20 @@ function formatCode(item: ReadyNodeItem): string {
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--lec-space-2, 8px);
-  margin-bottom: var(--lec-space-3, 12px);
+  gap: var(--lec-space-2);
+  margin-bottom: var(--lec-space-3);
 }
 
 .hrn-band-title {
   display: inline-flex;
   align-items: center;
-  gap: var(--lec-space-2, 8px);
+  gap: var(--lec-space-2);
   margin: 0;
   padding: 0;
   border: 0;
   font-family: var(--lec-font-heading);
   font-size: 15px;
-  font-weight: var(--lec-heading-weight, 700);
+  font-weight: var(--lec-heading-weight);
   line-height: 1.4;
   color: var(--lec-text);
 }
@@ -307,29 +369,32 @@ function formatCode(item: ReadyNodeItem): string {
   text-decoration: none;
 }
 
-.hrn-band-count {
-  font-family: var(--lec-font-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+.hrn-band-count,
+.hrn-card-code,
+.hrn-card-min {
   color: var(--lec-text-muted);
+}
+
+.hrn-band-count,
+.hrn-card-top,
+:where(.hrn-card-foot) {
+  font-size: 12px;
 }
 
 .hrn-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
-  gap: var(--lec-space-3, 12px);
-  min-width: 0;
+  gap: var(--lec-space-3);
 }
 
 .hrn-card {
   display: flex;
   flex-direction: column;
-  gap: var(--lec-space-2, 8px);
-  min-width: 0;
-  padding: var(--lec-space-3, 12px) var(--lec-space-4, 16px);
-  border: var(--lec-line-hair, 1px) solid var(--lec-border);
+  gap: var(--lec-space-2);
+  padding: var(--lec-space-3) var(--lec-space-4);
+  border: var(--lec-line-hair) solid var(--lec-border);
   border-left: 4px solid var(--c);
-  border-radius: var(--lec-radius-2, 8px);
+  border-radius: var(--lec-radius-2);
   background: var(--lec-surface);
   color: var(--lec-text);
   text-decoration: none;
@@ -345,8 +410,7 @@ function formatCode(item: ReadyNodeItem): string {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--lec-space-2, 8px);
-  font-size: 12px;
+  gap: var(--lec-space-2);
   color: var(--lec-text-muted);
 }
 
@@ -354,7 +418,6 @@ function formatCode(item: ReadyNodeItem): string {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
 }
 
 :where(.hrn-cat-mark) {
@@ -367,25 +430,17 @@ function formatCode(item: ReadyNodeItem): string {
 }
 
 .hrn-card-code {
-  font-family: var(--lec-font-mono);
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--lec-text-muted);
 }
 
 .hrn-card-min {
-  font-family: var(--lec-font-mono);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  color: var(--lec-text-muted);
   white-space: nowrap;
 }
 
 .hrn-card-main {
   display: flex;
   align-items: flex-start;
-  gap: var(--lec-space-2, 8px);
-  min-width: 0;
+  gap: var(--lec-space-2);
 }
 
 .hrn-ready-dot {
@@ -394,13 +449,12 @@ function formatCode(item: ReadyNodeItem): string {
   width: 9px;
   height: 9px;
   margin-top: 6px;
-  border: var(--lec-line-mid, 1.5px) solid var(--lec-accent);
-  border-radius: var(--lec-status-radius, 50%);
+  border: var(--lec-line-mid) solid var(--lec-accent);
+  border-radius: var(--lec-status-radius);
   background: radial-gradient(circle, var(--lec-accent) 0 1.7px, transparent 2.3px);
 }
 
 .hrn-card-title {
-  min-width: 0;
   font-family: var(--lec-font-heading);
   font-size: 15px;
   font-weight: 600;
@@ -409,16 +463,20 @@ function formatCode(item: ReadyNodeItem): string {
   overflow-wrap: anywhere;
 }
 
+:where(.hrn-card-foot),
+.hrn-more-divider::before,
+.hrn-more-divider::after {
+  border-top: var(--lec-line-hair) dashed var(--lec-border);
+}
+
 :where(.hrn-card-foot) {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--lec-space-2, 8px);
+  gap: var(--lec-space-2);
   margin-top: auto;
-  padding-top: var(--lec-space-2, 8px);
-  border-top: var(--lec-line-hair, 1px) dashed var(--lec-border);
-  font-size: 12px;
+  padding-top: var(--lec-space-2);
   color: var(--lec-text-muted);
 }
 
@@ -428,10 +486,23 @@ function formatCode(item: ReadyNodeItem): string {
   white-space: nowrap;
 }
 
+.hrn-more-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--lec-space-3);
+  margin-top: var(--lec-space-3);
+}
+
+.hrn-more-divider::before,
+.hrn-more-divider::after {
+  content: '';
+  flex: 1;
+}
+
 :where(.hrn-empty) {
-  padding: var(--lec-space-4, 16px);
-  border: var(--lec-line-hair, 1px) dashed var(--lec-border);
-  border-radius: var(--lec-radius-2, 8px);
+  padding: var(--lec-space-4);
+  border: var(--lec-line-hair) dashed var(--lec-border);
+  border-radius: var(--lec-radius-2);
   background: var(--lec-surface);
   color: var(--lec-text-muted);
   font-size: 13.5px;

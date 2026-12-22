@@ -494,6 +494,46 @@ describe('HomeReadyNodes.vue: clickable links, metadata, i18n, and empty states'
     expect(emptyDone.text()).toBe(zhCN['home.ready.emptyAllDone'])
     wrapper.unmount()
   })
+
+  it('caps each difficulty band at 6 cards initially and expands/collapses via the dashed divider toggle', async () => {
+    const lecs1 = Array.from({ length: 8 }, (_, idx) => lec('g01', idx + 1, { diff: 1, node: `G01-N${idx + 1}` }))
+    const lecs2 = Array.from({ length: 6 }, (_, idx) => lec('g02', idx + 1, { diff: 2, node: `G02-N${idx + 1}` }))
+    const data = makeCurriculum(
+      [grp('G01', lecs1), grp('G02', lecs2), grp('G03', [lec('g03', 99, { diff: 3, node: 'G03-N99' })])],
+      [
+        ['g01-l01', 'g03-l99'],
+        ['g02-l01', 'g03-l99'],
+      ],
+    )
+
+    const { wrapper } = mountReadyNodes({ curriculum: data, progressReady: true })
+
+    // Band 1 has 8 items -> capped at 6 initially, dashed expand divider shown with remaining count 2
+    const band1 = wrapper.find('[data-diff-band="1"]')
+    expect(band1.findAll('.hrn-card')).toHaveLength(6)
+    expect(band1.find('.hrn-band-count').text()).toBe(zhCN['home.ready.bandCount'].replace('{n}', '8'))
+    const expandBtn = band1.find('[data-diff-expand="1"]')
+    expect(expandBtn.exists()).toBe(true)
+    expect(expandBtn.attributes('aria-expanded')).toBe('false')
+    expect(expandBtn.text()).toContain(zhCN['home.ready.expandMore'].replace('{n}', '2'))
+
+    // Band 2 has exactly 6 items -> all 6 shown, no expand divider
+    const band2 = wrapper.find('[data-diff-band="2"]')
+    expect(band2.findAll('.hrn-card')).toHaveLength(6)
+    expect(band2.find('[data-diff-expand="2"]').exists()).toBe(false)
+
+    // Click expand -> all 8 items shown, button switches to collapse state
+    await expandBtn.trigger('click')
+    expect(band1.findAll('.hrn-card')).toHaveLength(8)
+    expect(expandBtn.attributes('aria-expanded')).toBe('true')
+    expect(expandBtn.text()).toContain(zhCN['home.ready.collapseMore'])
+
+    // Click collapse -> back to 6 items
+    await expandBtn.trigger('click')
+    expect(band1.findAll('.hrn-card')).toHaveLength(6)
+    expect(expandBtn.attributes('aria-expanded')).toBe('false')
+    wrapper.unmount()
+  })
 })
 
 describe('HomeBody.vue placement & static compliance gates', () => {

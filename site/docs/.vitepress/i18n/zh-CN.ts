@@ -106,6 +106,8 @@ export const zhCN = {
   'home.ready.unrated': '未分级',
   'home.ready.diffStars': '{n} 星 · {label}',
   'home.ready.bandCount': '{n} 讲',
+  'home.ready.expandMore': '展开其余 {n} 讲',
+  'home.ready.collapseMore': '收起多余讲次',
   'home.ready.noPre': '无先修，可直接开始',
   'home.ready.preDone': '先修 {n} 讲已读',
   'home.ready.unlocks': '后续 {n} 讲',

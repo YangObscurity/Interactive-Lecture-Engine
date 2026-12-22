@@ -610,6 +610,8 @@ describe('home.ready.* i18n contract', () => {
     { key: 'home.ready.unrated', placeholders: [] },
     { key: 'home.ready.diffStars', placeholders: ['label', 'n'] },
     { key: 'home.ready.bandCount', placeholders: ['n'] },
+    { key: 'home.ready.expandMore', placeholders: ['n'] },
+    { key: 'home.ready.collapseMore', placeholders: [] },
     { key: 'home.ready.noPre', placeholders: [] },
     { key: 'home.ready.preDone', placeholders: ['n'] },
     { key: 'home.ready.unlocks', placeholders: ['n'] },
@@ -621,8 +623,8 @@ describe('home.ready.* i18n contract', () => {
   const extractPlaceholders = (s: string): string[] =>
     [...new Set([...s.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((m) => m[1] as string))].sort()
 
-  it('defines all 19 required home.ready.* keys in zhCN and en with identical placeholders and non-empty values', () => {
-    expect(REQUIRED_KEYS).toHaveLength(19)
+  it('defines all 21 required home.ready.* keys in zhCN and en with identical placeholders and non-empty values', () => {
+    expect(REQUIRED_KEYS).toHaveLength(21)
     expect('home.ready.openAria' in zhCN).toBe(false)
     expect('home.ready.openAria' in en).toBe(false)
     for (const { key, placeholders } of REQUIRED_KEYS) {
