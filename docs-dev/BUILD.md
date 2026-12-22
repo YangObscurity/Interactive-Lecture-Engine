@@ -4,7 +4,7 @@ Entry point: [`site/scripts/build.mjs`](../site/scripts/build.mjs) (`npm run bui
 
 ## 1. Heap limit & environment variables
 
-By default (`DEFAULT_BUILD_HEAP_MB = 8192`), `scripts/build.mjs` launches VitePress with `--max-old-space-size=8192` so the full 17-group, 448-page bilingual build has enough headroom to finish without V8 hitting the default ~4 GB old-space ceiling.
+By default (`DEFAULT_BUILD_HEAP_MB = 16384`), `scripts/build.mjs` launches VitePress with `--max-old-space-size=16384`. This is a configurable heap ceiling, not a memory requirement or a guarantee that a particular content set fits; the historical measurements in section 2 used different limits.
 
 You can override or inspect this behaviour with:
 
@@ -15,13 +15,20 @@ You can override or inspect this behaviour with:
 | `LECTURE_PROFILE_MEM=1` | Samples the build child's working set (RSS on Linux, `WorkingSet64` on Windows) every 5 s and prints `[build-mem] FINAL peakWorkingSet=...MB`. |
 | `LECTURE_BUILD_GROUPS=G01` | Restricts curriculum and page build to a comma-separated list of groups (fast local iteration). |
 | `--audience public` | CLI switch (`npm run build -- --audience public`) setting `LECTURE_AUDIENCE=public` to exclude restricted tiers. |
-| `LECTURE_CONTENT_DIR` | Content folder to build (default: `content/` at the repository root when it holds `site.config.ts` or `groups.ts`, else the in-place layout). `prebuild` runs `content:sync`, which copies the lectures, charts and figures of that folder into `site/docs/` (paths from `site/docs/.vitepress/content/paths.mts`). |
+| `CONTENT_DIR` / `LECTURE_CONTENT_DIR` | Selects the content folder; `CONTENT_DIR` takes precedence over the compatibility alias. Relative paths resolve from the repository root. `prebuild` runs `content:sync`, which copies the selected lectures, charts and figures into `site/docs/`. |
+| `LECTURE_DEMO` | `1` forces the complete bundled demo, overriding other content selections; `0` disables only automatic demo fallback. |
+
+Content selection is defined by [`paths.mts`](../site/docs/.vitepress/content/paths.mts): unless `LECTURE_DEMO=1`, the order is `CONTENT_DIR`, `LECTURE_CONTENT_DIR`, `<repo>/user-content/`, legacy `<repo>/content/`, then `templates/demo-content/`. Automatically discovered content directories must contain `site.config.ts` or `groups.ts`. A nonempty explicit directory that is missing or is not a directory fails during sync/build instead of silently selecting another root. An explicitly empty `CONTENT_DIR` shadows `LECTURE_CONTENT_DIR` and disables authoring, but reads still follow the automatic fallback order.
+
+Without a selected user content root, ordinary `npm run build` uses the **complete** bundled demo. If demo fallback is disabled or unavailable and no content root is selected, the legacy in-place layout reads lectures from `site/docs` and groups from `site/docs/.vitepress/groups.mts` (the layout consumed by `content:migrate`); without those inputs the site is empty. See [content and contribution boundaries](./CONTENT_ISOLATION.md) for writable roots, UI overrides, and private content handling.
 
 Before building content changes, run `npm run check:content` (the lecture contract, links, figures, graph, site texts; `docs/authoring/lecture-contract.md`); it is also part of `npm run check`.
 
 When `os.totalmem()` is smaller than the configured `--max-old-space-size` limit (or `< 6144 MB`), `build.mjs` prints a warning reminding operators not to run full builds on small deploy hosts. If the child process is terminated by a signal (such as `SIGKILL` / `SIGABRT` under OOM), `build.mjs` prints the signal and small-host workarounds.
 
-## 2. Measured memory profile (448 pages, 17 groups)
+## 2. Historical measured memory profile (448 pages, 17 groups)
+
+These measurements describe the historical 17-group, 448-page bilingual corpus, not the current bundled demo or every owner's site. The `8192 MB` and `5120 MB` values below are the limits used for those runs; they are not the current default.
 
 Measured with `LECTURE_PROFILE_MEM=1` on Linux x64 (`7964 MB` container RAM):
 
@@ -56,7 +63,7 @@ The numbers in the Linux tables above are Linux numbers only; do not read them a
 
 ## 4. Building for small deploy hosts (< 8 GB RAM)
 
-Do **not** run full `npm run build` directly on small VPS / deploy hosts (such as 2-4 GB instances; with `--max-old-space-size=8192`, Node can exhaust host memory and freeze or OOM-kill the box):
+Do **not** run full `npm run build` directly on small VPS / deploy hosts (such as 2-4 GB instances; the default `--max-old-space-size=16384` does not protect a smaller host from memory exhaustion or an OOM kill):
 
 1. **Recommended (CI + upload `dist/`)**: Run `npm run build` in GitHub Actions (`.github/workflows/v2-ci.yml`) or on a workstation with `>= 8 GB` free RAM, then sync `site/docs/.vitepress/dist/` to the deploy host.
 2. **8 GB shared hosts**: Ensure swap or free RAM `>= 6 GB` (or run under a lock without parallel heavy tasks) and optionally pass `LECTURE_BUILD_HEAP_MB=5120`.
@@ -66,36 +73,26 @@ Do **not** run full `npm run build` directly on small VPS / deploy hosts (such a
 
 ## 5. Tests run on the demo content
 
-Every test suite runs on the engine's own demo content, `templates/demo-content/` (4 groups in 2 categories, 14 lectures,
-an English translation of LOG, charts, a figure pack, 3 concepts, a knowledge graph, a progress seed, `access.e2e.json`).
-The owner's lectures (`content/` of a private site) never take part in a test, so the suites give the same result in a
-private site repository and in the engine repository, which has no `content/` at all.
+Engine regression suites use the bundled [`templates/demo-content/`](../templates/demo-content/ABOUT.md) and synthetic fixtures. The current [group definitions](../templates/demo-content/groups.ts) contain **9 groups and 46 lectures**, with all 46 English counterparts in [`lectures/en/`](../templates/demo-content/lectures/en/); the demo also includes charts, figures, concepts, a knowledge graph, a progress seed and `access.e2e.json`. These source inventories define the corpus as it evolves.
+
+The ordinary demo build includes all of that bilingual content with its backend-free [site configuration](../templates/demo-content/site.config.ts). The fixed E2E copy retains the 46 root-language lectures but **only LOG's five English translations (`en/log/L01.md` through `L05.md`)**, and uses the [E2E configuration](../templates/demo-content/e2e/site.config.ts). This reduced copy is the G1-G5 regression corpus; it is not the complete default demo. E2E restoration can read the caller's selected content root, and CI owner-content gates are a separate opt-in described below.
 
 | Command (in `site/`) | What it does | Port |
 |---|---|---|
-| `npx vitest run` (`npm test`) | unit tests; a test that needs a whole site syncs the demo into its own temporary docs folder (`tests/unit/demo-content.ts`: `syncDemoDocs`, `DEMO_ENV`, `DEMO_ACCESS_JSON`); nothing is read from `site/docs` or `content/` | none |
-| `npm run build:e2e` | the demo build for Playwright: copies `templates/demo-content` to `site/.e2e-demo/content`, lays `e2e/site.config.ts` over its `site.config.ts` (the backend paths the e2e mocks: progress `rest`, `trusted-header`, companion `proxy`), builds with `LECTURE_CONTENT_DIR` pointing at the copy into `site/.e2e-demo/dist`, then puts `site/docs` back for the site's own content | none |
+| `npx vitest run` (`npm test`) | unit tests; whole-site fixtures use the demo in their own temporary docs folder (`tests/unit/demo-content.ts`: `syncDemoDocs`, `DEMO_ENV`, `DEMO_ACCESS_JSON`), independent of the last projection in `site/docs` | none |
+| `npm run build:e2e` | the fixed demo build for Playwright: [`build_e2e.mjs`](../site/scripts/build_e2e.mjs) copies the demo to `site/.e2e-demo/content`, installs the E2E config (progress `rest`, auth `trusted-header`, companion `proxy`), removes non-LOG English translations from the copy, and builds into `site/.e2e-demo/dist`; both content-directory variables point at the copy and `LECTURE_DEMO=0`; finally it restores the caller's content projection | none |
 | `npm run test:e2e:prod` | `build:e2e`, then the `prod` project against `site/.e2e-demo/dist` (served by `tests/e2e/access-server.mjs`) | `E2E_PROD_PORT`, default 4174 |
-| `npx playwright test --project dev` | `scripts/dev_e2e.mjs` (the dev web server): a fresh copy of the demo in `site/.e2e-demo/content` with the e2e site config, `content:sync --drafts` of the copy into `site/docs`, then `vitepress dev docs` with `LECTURE_CONTENT_DIR` at the copy; tests that write (Dashboard site texts, concept drafts) write into the copy. Afterwards `tests/e2e/dev-teardown.ts` puts `site/docs` back for the site's own content | `E2E_DEV_PORT`, default 5174 |
+| `npx playwright test --project dev` | `scripts/dev_e2e.mjs` (the dev web server): a fresh copy of the demo in `site/.e2e-demo/content` with the e2e site config, `content:sync --drafts` of the same fixed copy into `site/docs`, then `vitepress dev docs` with both content-directory variables at the copy and `LECTURE_DEMO=0`; tests that write (Dashboard site texts, concept drafts) write into the copy. Afterwards `tests/e2e/dev-teardown.ts` puts `site/docs` back for the site's own content | `E2E_DEV_PORT`, default 5174 |
 | `npm run test:e2e:access` | `build:e2e:access` (demo with the tiers of `access.e2e.json`: MEA and LOG inline, PLN `authenticated`, DAT the gateway group `staff`, into `site/.access-e2e/dist`, then `check:access:dist`), then the `access` project | `E2E_ACCESS_PORT`, default 4374 |
 
-- `site/.e2e-demo/` and `site/.access-e2e/` are git-ignored and are the only places the e2e builds write
-  (`assertE2eOutDir`); `docs/.vitepress/dist`, the deployed output, is never touched. The owner's own `npm run build`
-  and `npm run dev` are unchanged and show only the owner's content again after an e2e build.
+- `assertE2eOutDir` restricts E2E dist and output-manifest paths to subdirectories of the git-ignored `site/.e2e-demo/` or `site/.access-e2e/`; it does not restrict every intermediate write. The scripts temporarily sync `site/docs` and use `site/.lecture-build/access-manifest.json`, then restore the caller's projection and previous manifest. The ordinary `docs/.vitepress/dist` is not overwritten by these E2E builds.
 - `templates/demo-content` itself is only read. Its `site.config.ts` works without a backend (the default site of a
   fresh clone); the e2e backend settings live in `templates/demo-content/e2e/site.config.ts` and reach only the copy.
-- Without `LECTURE_CONTENT_DIR` and without `<repo>/content`, the engine falls back to the demo content
-  (`resolveContent` reports `demo: true`); then the Dashboard's write endpoints, concept drafting and `new:group` /
-  `new:lecture` refuse to write and ask for `npm run init`. `LECTURE_DEMO=0` turns the fallback off (in-place mode:
-  only lectures under `site/docs` with groups in `site/docs/.vitepress/groups.mts`, the V1 layout `content:migrate`
-  reads; without them the build is an empty site and the log says to run `npm run init`). The engine has no example
-  pages of its own besides the demo content (`site/docs/examples/` was removed in S6).
-- The dev project's copy is a content folder of its own (`LECTURE_CONTENT_DIR` is set), so it is not the read-only
-  demo fallback: the Dashboard's writes and concept drafting work there and only ever change the copy
-  (`tests/unit/dev-e2e.test.ts`). Pointing `LECTURE_CONTENT_DIR` at `templates/demo-content` itself would make it
-  writable too: do not; the e2e scripts always use the copy.
-- Putting `site/docs` back after the dev project (`restoreOwnContent`, the same as after `build:e2e`: `content:sync` of
-  the site's own content folder, or `content:sync --clean` when it has none):
+- The bundled demo is read-only (`resolveContent` reports `demo: true`), including explicit content-directory settings that resolve to the bundled directory or its descendants. The Dashboard's write endpoints, concept drafting and `new:group` / `new:lecture` refuse authoring there and ask for `npm run init`, whose default target is the separate `user-content/` directory. The engine has no example pages of its own besides the demo content (`site/docs/examples/` was removed in S6).
+- The dev project's isolated copy is an explicitly selected writable content folder, so its Dashboard and concept tests change that copy (`tests/unit/dev-e2e.test.ts`). Pointing either content-directory variable at `templates/demo-content` itself does not make the bundled content writable.
+- Putting `site/docs` back after the dev project (`restoreOwnContent`, also used after `build:e2e`) restores
+  the caller's resolved content selection: `content:sync` of the selected root, including complete bundled-demo
+  fallback, or `content:sync --clean` only when the caller's original environment resolves to in-place mode:
   - normally `tests/e2e/dev-teardown.ts`, the global teardown Playwright registers only when the dev project is
     selected. It runs before Playwright stops its web servers, stops the dev server itself (on Windows Playwright ends
     web servers with `taskkill /T /F`, which no signal handler of the server script survives) and then restores.
@@ -123,11 +120,8 @@ private site repository and in the engine repository, which has no `content/` at
   `npm run build:e2e`, then `npx playwright test tests/e2e/visual-v2.spec.ts tests/e2e/atlas.spec.ts tests/e2e/canvas.spec.ts tests/e2e/group-page.spec.ts tests/e2e/slots-contract.spec.ts --project prod --grep "@visual" --update-snapshots`.
   A failing visual test without such a change is a regression (the diff is in `site/test-results/`), not a reason to
   update.
-- CI (`.github/workflows/v2-ci.yml`, the same file in a private site repository and in the engine repository) runs
-  `static` (typecheck, lint, unit tests), `build-and-gates` (`npm run build`, `check:content` and the three dist checks;
-  the V1 lecture scripts only where `content/groups.ts` exists) and `e2e` (`build:e2e`, the `prod` project with
-  `--grep-invert @visual`, `test:e2e:access`) on pushes and pull requests to `main` and `v2`. The screenshot baselines
-  were recorded in Chrome on Windows, so CI on Linux leaves the `@visual` tests out; run them locally as above.
+- CI ([`v2-ci.yml`](../.github/workflows/v2-ci.yml)) runs static checks and selects full or incremental build gates plus E2E jobs according to its change detector. It defaults to demo content on pushes and pull requests to `main` / `v2` and on manual runs. Selecting tracked `content/` requires manual `build_owner_content=true`, or `V2_CI_OWNER_CONTENT=true` on a push; the directory's existence alone does not opt it in. Full `build-and-gates` runs `build`, `check:content`, and the i18n/access/search dist checks, with the legacy lecture gates only for selected owner content. E2E jobs continue to use the fixed demo: `e2e-prod` shards, a separate `e2e-perf` job and `e2e-access`. Linux CI omits the Windows-recorded `@visual` screenshots; run those locally as above.
+- `v2-ci` dist and failed-browser artifact uploads are independently opt-in (`upload_dist` and `upload_debug_artifacts` on a manual run), both off by default. Owner-content validation does not enable upload. A private-repository runner still receives its checkout, and other workflows have separate controls; see [CONTENT_ISOLATION.md](./CONTENT_ISOLATION.md). Existing private repositories retain tracked `content/` and their original Git behavior; automatic privacy hooks require the engine marker. These build/test choices do not promise that private content is never read or transmitted.
 - `npm run screenshots:readme` (`scripts/readme_screenshots.mjs`) writes the README pictures to `<repo>/docs/screenshots/`:
   home atlas (reader light and datasheet dark), the MEA group page, a lecture with a chart and a formula, the
   dependency canvas, a concept hover card, the AI companion with one canned exchange, the Dashboard overview and a
@@ -136,3 +130,26 @@ private site repository and in the engine repository, which has no `content/` at
   site's read-only overview with a mocked admin session, so no dev server runs and `site/docs` is left alone apart from
   that `build:e2e`, which puts it back). `--only lecture,mobile` takes some of them, `--out <dir>` writes elsewhere. 1280 px wide viewport,
   deviceScaleFactor 1, first screen only; each file stays well under 400 KB.
+
+
+## 6. Performance budgets: fixed E2E corpus and full builds
+
+[`check_perf_dist.mjs`](../site/scripts/check_perf_dist.mjs) implements the existing G1-G5 static budgets described in [PERF_BASELINE_REPORT.md](./PERF_BASELINE_REPORT.md). Neither ordinary `npm run build` nor `npm run build:e2e` invokes it automatically. In `v2-ci.yml`, the automatic G1-G5 invocation is in **`e2e-prod`, shard 1**, against `.e2e-demo/dist`; `build-and-gates` does not apply it to its full demo or owner-content output.
+
+Run the fixed regression check explicitly from `site/` after installing dependencies:
+
+```bash
+npm run build:e2e && npm run check:perf:dist -- --dist .e2e-demo/dist
+```
+
+To inspect a complete default-demo build separately, use the ordinary build with demo selection forced (POSIX shell, with no group/audience/access overrides):
+
+```bash
+LECTURE_DEMO=1 npm run build && node scripts/check_perf_dist.mjs --dist docs/.vitepress/dist --json
+```
+
+For an existing custom output directory, run `node scripts/check_perf_dist.mjs --dist /absolute/path/to/dist --json`. Without `--dist`, the checker reads `site/docs/.vitepress/dist`; it does not infer the E2E directory or validate the corpus identity. It uses the same limits for any supplied directory and includes demo-specific routes and chunk expectations, so it is not a general acceptance contract for arbitrary owner content.
+
+The expanded complete demo has a known **G2 total-JS and G5 siteData budget failure** under this checker even though its ordinary build completes. That gap remains open; a passing fixed-corpus check does not establish full-demo or owner-content performance. G2 sums emitted `assets/**/*.js` files on disk, not the bytes downloaded by one visit. The full build and its separately invoked budget check must be reported independently; build success also does not establish browser performance or deployment readiness.
+
+The upload scripts linked from [DEPLOY.md](./DEPLOY.md) (`scripts/deploy_dist.py` and `scripts/deploy_dist_cli.py`) do not invoke G1-G5 either. A release pipeline that requires these budgets must run the checker explicitly and stop on failure; no deployment validation follows merely from the absence of that automatic check. Keep the existing thresholds and full-corpus failures visible when defining any additional full-demo or owner-content acceptance criteria.

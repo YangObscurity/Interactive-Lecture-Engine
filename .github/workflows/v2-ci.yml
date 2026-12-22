@@ -1,12 +1,25 @@
 name: v2-ci
 
-# Runs in both repositories: the private lecture repository (branch v2, with the owner's content/) and the
-# open-source engine repository (branch main, no content/: the build shows templates/demo-content).
+# Engine and contribution checks use the demo. Owner-content checks require a deliberate opt-in.
 on:
   push:
     branches: [v2, main]
   pull_request:
     branches: [v2, main]
+  workflow_dispatch:
+    inputs:
+      build_owner_content:
+        description: 'Validate tracked content/ in this run'
+        type: boolean
+        default: false
+      upload_dist:
+        description: 'Upload the built site to GitHub Actions for seven days'
+        type: boolean
+        default: false
+      upload_debug_artifacts:
+        description: 'Upload failed browser traces and screenshots for seven days'
+        type: boolean
+        default: false
 
 concurrency:
   group: v2-ci-${{ github.ref }}
@@ -21,34 +34,336 @@ defaults:
     working-directory: site
 
 jobs:
-  static:
-    runs-on: ubuntu-latest
+  detect-changes:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    outputs:
+      has_content: ${{ steps.detect.outputs.has_content }}
+      run_full_build: ${{ steps.detect.outputs.run_full_build }}
+      run_incremental_build: ${{ steps.detect.outputs.run_incremental_build }}
+      run_e2e: ${{ steps.detect.outputs.run_e2e }}
+      build_groups: ${{ steps.detect.outputs.build_groups }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        working-directory: .
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+          PR_HAS_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-build') }}
+          OWNER_CONTENT_REQUESTED: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_owner_content) || (github.event_name == 'push' && vars.V2_CI_OWNER_CONTENT == 'true') }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import subprocess
+
+          owner_content_requested = os.environ.get("OWNER_CONTENT_REQUESTED", "").lower() == "true"
+          has_content = owner_content_requested and pathlib.Path("content/groups.ts").is_file()
+          if owner_content_requested and not has_content:
+              raise SystemExit("Owner-content checks were requested, but tracked content/groups.ts is missing.")
+          event_name = os.environ.get("EVENT_NAME", "")
+          pr_full = os.environ.get("PR_HAS_FULL_LABEL", "false").lower() == "true"
+          run_full_build = (event_name == "workflow_dispatch") or pr_full or (not has_content)
+
+          def git_diff_files():
+              base_sha = os.environ.get("BASE_SHA", "").strip()
+              head_sha = os.environ.get("HEAD_SHA", "").strip()
+              before_sha = os.environ.get("BEFORE_SHA", "").strip()
+              push_sha = os.environ.get("PUSH_SHA", "").strip() or "HEAD"
+              candidates = []
+              if event_name == "pull_request" and base_sha and head_sha:
+                  candidates.append(["git", "diff", "--name-only", f"{base_sha}...{head_sha}"])
+                  candidates.append(["git", "diff", "--name-only", base_sha, "HEAD"])
+              elif before_sha and not set(before_sha) <= {"0"}:
+                  candidates.append(["git", "diff", "--name-only", f"{before_sha}..{push_sha}"])
+              else:
+                  candidates.append(["git", "diff", "--name-only", "origin/main...HEAD"])
+                  candidates.append(["git", "diff", "--name-only", "origin/v2...HEAD"])
+              candidates.append(["git", "diff", "--name-only", "HEAD~1", "HEAD"])
+              for cmd in candidates:
+                  r = subprocess.run(cmd, capture_output=True, text=True)
+                  if r.returncode == 0:
+                      return [line.strip() for line in r.stdout.splitlines() if line.strip()]
+              return []
+
+          changed = git_diff_files() if event_name != "workflow_dispatch" else []
+
+          e2e_prefixes = (
+              "site/",
+              "templates/",
+              ".github/workflows/v2-ci.yml",
+              "content/site.config.ts",
+              "content/theme.ts",
+          )
+          run_e2e = (
+              event_name == "workflow_dispatch"
+              or run_full_build
+              or any(f.startswith(e2e_prefixes) or f == ".github/workflows/v2-ci.yml" for f in changed)
+          )
+
+          build_groups = []
+          if has_content and not run_full_build:
+              grp_txt = pathlib.Path("content/groups.ts").read_text(encoding="utf-8")
+              ids = re.findall(r"id:\s*'([^']+)'", grp_txt)
+              dirs = re.findall(r"dir:\s*'([^']+)'", grp_txt)
+              dir_to_id = {d.lower(): i for i, d in zip(ids, dirs)}
+              id_upper_map = {i.upper(): i for i in ids}
+              selected = set()
+              need_smoke_fallback = False
+
+              for f in changed:
+                  parts = f.split("/")
+                  if f.startswith("content/lectures/") and len(parts) >= 4:
+                      group_part = parts[3] if parts[2].lower() == "en" and len(parts) >= 5 else parts[2]
+                      gid = dir_to_id.get(group_part.lower())
+                      if gid:
+                          selected.add(gid)
+                  elif f.startswith("content/charts/") and len(parts) >= 3:
+                      stem = parts[2].split("-")[0].split(".")[0].upper()
+                      gid = id_upper_map.get(stem)
+                      if gid:
+                          selected.add(gid)
+                  elif f.startswith("content/figures/") and len(parts) >= 4:
+                      gid = dir_to_id.get(parts[2].lower())
+                      if gid:
+                          selected.add(gid)
+                  elif f.startswith("content/concepts/") and f.endswith(".md"):
+                      slug = pathlib.Path(f).stem
+                      cpath = pathlib.Path(f)
+                      found_for_concept = False
+                      if cpath.exists():
+                          ctxt = cpath.read_text(encoding="utf-8", errors="replace")
+                          for m in re.finditer(r"\(/([a-z0-9]+)/L\d+", ctxt):
+                              gid = dir_to_id.get(m.group(1).lower())
+                              if gid:
+                                  selected.add(gid)
+                                  found_for_concept = True
+                      needle = f"concept:{slug}"
+                      for md_file in pathlib.Path("content/lectures").rglob("*.md"):
+                          if needle in md_file.read_text(encoding="utf-8", errors="replace"):
+                              gid = dir_to_id.get(md_file.parent.name.lower())
+                              if gid:
+                                  selected.add(gid)
+                                  found_for_concept = True
+                      if not found_for_concept:
+                          need_smoke_fallback = True
+                  elif f.startswith(("content/graph/", "content/groups.ts", "content/site-texts.json", "content/site.config.ts", "content/theme.ts", "site/")):
+                      need_smoke_fallback = True
+
+              if not selected and need_smoke_fallback and "G01" in id_upper_map:
+                  selected.add(id_upper_map["G01"])
+              build_groups = sorted(selected)
+
+          if has_content and not run_full_build and not build_groups:
+              run_full_build = True
+          run_incremental_build = has_content and (not run_full_build) and len(build_groups) > 0
+
+          out_path = pathlib.Path(os.environ["GITHUB_OUTPUT"])
+          with out_path.open("a", encoding="utf-8") as fh:
+              fh.write(f"has_content={'true' if has_content else 'false'}\n")
+              fh.write(f"run_full_build={'true' if run_full_build else 'false'}\n")
+              fh.write(f"run_incremental_build={'true' if run_incremental_build else 'false'}\n")
+              fh.write(f"run_e2e={'true' if run_e2e else 'false'}\n")
+              fh.write(f"build_groups={','.join(build_groups)}\n")
+
+          print(f"changed_files={len(changed)} sample={changed[:10]}")
+          print(f"has_content={has_content} run_full_build={run_full_build} run_incremental_build={run_incremental_build} run_e2e={run_e2e} build_groups={build_groups}")
+          PY
+
+  static:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    env:
+      CONTENT_DIR: ${{ github.workspace }}/templates/demo-content
+      LECTURE_CONTENT_DIR: ${{ github.workspace }}/templates/demo-content
+      LECTURE_DEMO: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: site/package-lock.json
       - run: npm ci
+      - name: Remove stale owner projections from the demo checkout
+        run: node ../scripts/privacy/prepare-demo-ci.mjs
+      - name: Verify CI content isolation
+        run: node --test ../scripts/privacy/prepare-demo-ci.test.mjs
       - run: npm run typecheck
       - run: npm run typecheck:legacy
       - run: npm run lint
       - run: npm test
 
-  build-and-gates:
-    runs-on: ubuntu-latest
+  content-gates:
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.has_content == 'true'
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    env:
+      CONTENT_DIR: ${{ github.workspace }}/content
+      LECTURE_CONTENT_DIR: ${{ github.workspace }}/content
+      LECTURE_DEMO: '0'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: site/package-lock.json
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: npm ci
+      - run: npm run content:sync
+      - run: npm run check:content
+      - run: npm run check:figures
+      - name: check_figs2
+        working-directory: .
+        run: python scripts/check_figs2.py
+      - name: check_lecture_contracts
+        working-directory: .
+        run: python scripts/check_lecture_contracts.py
+
+  build-incremental:
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.run_incremental_build == 'true'
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    env:
+      BUILD_GROUPS: ${{ needs.detect-changes.outputs.build_groups }}
+      CONTENT_DIR: ${{ github.workspace }}/content
+      LECTURE_CONTENT_DIR: ${{ github.workspace }}/content
+      LECTURE_DEMO: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: Build and verify affected course groups in bounded batches
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import shutil
+          import subprocess
+
+          raw_groups = [g.strip() for g in os.environ.get("BUILD_GROUPS", "").split(",") if g.strip()]
+          if not raw_groups:
+              print("No groups to build; skipping.")
+              raise SystemExit(0)
+
+          grp_txt = pathlib.Path("../content/groups.ts").read_text(encoding="utf-8")
+          ids = re.findall(r"id:\s*'([^']+)'", grp_txt)
+          dirs = re.findall(r"dir:\s*'([^']+)'", grp_txt)
+          id_to_dir = {i: d for i, d in zip(ids, dirs)}
+
+          def count_lectures(gid):
+              d = id_to_dir.get(gid)
+              if not d:
+                  return 20
+              p = pathlib.Path("..") / "content" / "lectures" / d
+              return len(list(p.glob("L*.md"))) if p.exists() else 20
+
+          batches = []
+          cur = []
+          cur_count = 0
+          for gid in raw_groups:
+              cnt = count_lectures(gid)
+              if cur and cur_count + cnt > 120:
+                  batches.append(cur)
+                  cur = [gid]
+                  cur_count = cnt
+              else:
+                  cur.append(gid)
+                  cur_count += cnt
+          if cur:
+              batches.append(cur)
+
+          print(f"Incremental build batches ({len(batches)}): {batches}")
+          for idx, batch in enumerate(batches, 1):
+              groups_arg = ",".join(batch)
+              print(f"=== Batch {idx}/{len(batches)}: LECTURE_BUILD_GROUPS={groups_arg} ===", flush=True)
+              shutil.rmtree("docs/.vitepress/dist", ignore_errors=True)
+              env = {**os.environ, "LECTURE_BUILD_GROUPS": groups_arg, "LECTURE_BUILD_HEAP_MB": "6144"}
+              for cmd in (
+                  ["npm", "run", "build"],
+                  ["npm", "run", "check:i18n:dist"],
+                  ["npm", "run", "check:access:dist"],
+                  ["npm", "run", "check:search:dist"],
+              ):
+                  r = subprocess.run(cmd, env=env)
+                  if r.returncode != 0:
+                      raise SystemExit(r.returncode)
+              r = subprocess.run(["python3", "../scripts/check_body_links.py"], capture_output=True, text=True)
+              print(r.stdout, flush=True)
+              if r.stderr:
+                  print(r.stderr, flush=True)
+              if r.returncode != 0 or "结论: PASS" not in r.stdout:
+                  raise SystemExit(1)
+          PY
+
+  build-and-gates:
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.run_full_build == 'true'
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    env:
+      CONTENT_DIR: ${{ needs.detect-changes.outputs.has_content == 'true' && format('{0}/content', github.workspace) || format('{0}/templates/demo-content', github.workspace) }}
+      LECTURE_CONTENT_DIR: ${{ needs.detect-changes.outputs.has_content == 'true' && format('{0}/content', github.workspace) || format('{0}/templates/demo-content', github.workspace) }}
+      LECTURE_DEMO: ${{ needs.detect-changes.outputs.has_content == 'true' && '0' || '1' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: Remove stale owner projections from the demo checkout
+        if: needs.detect-changes.outputs.has_content != 'true'
+        run: node ../scripts/privacy/prepare-demo-ci.mjs
+      - name: Ensure swap headroom for full-site build
+        if: needs.detect-changes.outputs.has_content == 'true'
+        run: |
+          df -Pm / /mnt 2>/dev/null || true
+          free -m
+          if [ "$(awk '/SwapTotal/ {print $2}' /proc/meminfo)" -lt 12582912 ]; then
+            sudo swapoff -a || true
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc 2>/dev/null || true
+            SWAP_DIR=/mnt
+            AVAIL_MNT=$(df -Pm /mnt 2>/dev/null | awk 'NR==2{print $4}')
+            AVAIL_ROOT=$(df -Pm / | awk 'NR==2{print $4}')
+            if [ "${AVAIL_MNT:-0}" -lt 8192 ] && [ "${AVAIL_ROOT:-0}" -ge "${AVAIL_MNT:-0}" ]; then
+              SWAP_DIR=""
+            fi
+            SWAP_FILE="${SWAP_DIR}/swapfile"
+            sudo rm -f "$SWAP_FILE" || true
+            AVAIL=$(df -Pm "${SWAP_DIR:-/}" 2>/dev/null | awk 'NR==2{print $4}')
+            SWAP_GB=6
+            if [ "${AVAIL:-0}" -ge 18432 ]; then
+              SWAP_GB=12
+            elif [ "${AVAIL:-0}" -ge 12288 ]; then
+              SWAP_GB=8
+            fi
+            sudo fallocate -l "${SWAP_GB}G" "$SWAP_FILE" || sudo dd if=/dev/zero of="$SWAP_FILE" bs=1M count="$((SWAP_GB * 1024))"
+            sudo chmod 600 "$SWAP_FILE"
+            sudo mkswap "$SWAP_FILE"
+            sudo swapon "$SWAP_FILE"
+          fi
+          df -Pm / /mnt 2>/dev/null || true
+          free -m
       - run: npm run build
       - name: content and built-site gates
         run: |
@@ -58,22 +373,23 @@ jobs:
           npm run check:search:dist
       # the V1 lecture checks read the owner's lectures: only in the repository that has content/
       - name: check_figs2
-        if: hashFiles('content/groups.ts') != ''
+        if: needs.detect-changes.outputs.has_content == 'true'
         working-directory: .
         run: python scripts/check_figs2.py
       - name: 'check_body_links (exit code alone not trusted; require "结论: PASS")'
-        if: hashFiles('content/groups.ts') != ''
+        if: needs.detect-changes.outputs.has_content == 'true'
         working-directory: .
         run: |
           set -o pipefail
           python scripts/check_body_links.py | tee body_links.log
           grep -q "结论: PASS" body_links.log
       - name: check_lecture_contracts
-        if: hashFiles('content/groups.ts') != ''
+        if: needs.detect-changes.outputs.has_content == 'true'
         working-directory: .
         run: python scripts/check_lecture_contracts.py
-      # the built site, for small deploy hosts that cannot build themselves (docs-dev/BUILD.md section 4)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      # This artifact contains the selected content including text, translations, and resources.
+      - if: github.event_name == 'workflow_dispatch' && inputs.upload_dist
+        uses: actions/upload-artifact@v4
         with:
           name: dist
           path: site/docs/.vitepress/dist
@@ -81,32 +397,40 @@ jobs:
 
   e2e-prod:
     name: e2e-prod (${{ matrix.shard }}/${{ strategy.job-total }})
-    runs-on: ubuntu-latest
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.run_e2e == 'true'
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     env:
       CI: '1'
+      E2E_WORKERS: '4'
+      CONTENT_DIR: ${{ github.workspace }}/templates/demo-content
+      LECTURE_CONTENT_DIR: ${{ github.workspace }}/templates/demo-content
+      LECTURE_DEMO: '1'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: site/package-lock.json
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Remove stale owner projections from the demo checkout
+        run: node ../scripts/privacy/prepare-demo-ci.mjs
       # the prod project serves the engine's demo content build (site/.e2e-demo/dist), never the site's own lectures.
       # Screenshot specs (@visual) compare with baselines recorded in Chrome on Windows (docs-dev/BUILD.md section 5),
-      # so they do not run on Linux CI; every functional spec does.
+      # so they do not run on Linux CI; every functional spec does. Shard across 4 runners x 4 workers (`E2E_WORKERS=4`).
       - run: npm run build:e2e
-      - name: check perf dist budget
+      - name: Verify production bundle & chunk budgets (G1-G5)
         if: matrix.shard == 1
         run: npm run check:perf:dist -- --dist .e2e-demo/dist
-      - run: npx playwright test --project prod --grep-invert @visual --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-      - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - run: npx playwright test --project prod --grep-invert '@visual|atlas performance|9\. drag pans smoothly' --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - if: failure() && github.event_name == 'workflow_dispatch' && inputs.upload_debug_artifacts
+        uses: actions/upload-artifact@v4
         with:
           name: playwright-report-prod-${{ matrix.shard }}
           path: |
@@ -114,23 +438,65 @@ jobs:
             site/test-results
           retention-days: 7
 
-  e2e-access:
-    name: e2e-access
-    runs-on: ubuntu-latest
+  e2e-perf:
+    name: e2e-perf
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.run_e2e == 'true'
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     env:
       CI: '1'
+      CONTENT_DIR: ${{ github.workspace }}/templates/demo-content
+      LECTURE_CONTENT_DIR: ${{ github.workspace }}/templates/demo-content
+      LECTURE_DEMO: '1'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: site/package-lock.json
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Remove stale owner projections from the demo checkout
+        run: node ../scripts/privacy/prepare-demo-ci.mjs
+      # Isolate the 6 frame-timing tests on their own runner with --workers=1 so sibling Chrome workers
+      # on a 2-vCPU CI runner never steal frame budget while keeping multi-worker sharding fast.
+      - run: npm run build:e2e
+      - run: npx playwright test --project prod --grep 'atlas performance|9\. drag pans smoothly' --workers=1
+      - if: failure() && github.event_name == 'workflow_dispatch' && inputs.upload_debug_artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-perf
+          path: |
+            site/playwright-report
+            site/test-results
+          retention-days: 7
+
+  e2e-access:
+    name: e2e-access
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.run_e2e == 'true'
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    env:
+      CI: '1'
+      CONTENT_DIR: ${{ github.workspace }}/templates/demo-content
+      LECTURE_CONTENT_DIR: ${{ github.workspace }}/templates/demo-content
+      LECTURE_DEMO: '1'
+      E2E_WORKERS: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Remove stale owner projections from the demo checkout
+        run: node ../scripts/privacy/prepare-demo-ci.mjs
       - run: npm run test:e2e:access
-      - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - if: failure() && github.event_name == 'workflow_dispatch' && inputs.upload_debug_artifacts
+        uses: actions/upload-artifact@v4
         with:
           name: playwright-report-access
           path: |
@@ -140,17 +506,27 @@ jobs:
 
   e2e:
     name: e2e
-    needs: [e2e-prod, e2e-access]
+    needs: [detect-changes, e2e-prod, e2e-perf, e2e-access]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
-      - name: Verify all E2E suites passed
+      - name: Verify all E2E suites passed or skipped intentionally
         working-directory: .
         env:
+          RUN_E2E: ${{ needs.detect-changes.outputs.run_e2e }}
           PROD_RESULT: ${{ needs.e2e-prod.result }}
+          PERF_RESULT: ${{ needs.e2e-perf.result }}
           ACCESS_RESULT: ${{ needs.e2e-access.result }}
         run: |
-          echo "e2e-prod=${PROD_RESULT}, e2e-access=${ACCESS_RESULT}"
-          if [ "${PROD_RESULT}" != "success" ] || [ "${ACCESS_RESULT}" != "success" ]; then
-            exit 1
+          echo "run_e2e=${RUN_E2E}, e2e-prod=${PROD_RESULT}, e2e-perf=${PERF_RESULT}, e2e-access=${ACCESS_RESULT}"
+          if [ "${RUN_E2E}" = "true" ]; then
+            if [ "${PROD_RESULT}" != "success" ] || [ "${PERF_RESULT}" != "success" ] || [ "${ACCESS_RESULT}" != "success" ]; then
+              exit 1
+            fi
+          else
+            for r in "${PROD_RESULT}" "${PERF_RESULT}" "${ACCESS_RESULT}"; do
+              if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
+                exit 1
+              fi
+            done
           fi

@@ -13,6 +13,34 @@ credentials.*
 
 # the site owner's private content repository
 /content/
+/user-content/
+/content-sources/
+/local/
+/.local/
+/.lecture-local/
+/workspaces/
+/backups/
+/project-memory/
+.privacy-terms
+AUTHORING.local.md
+*.local.json
+*.local.ts
+*.local.mts
+*.local.env
+
+# Site-specific overrides (the *.example.json templates remain engine source)
+/site/i18n/
+/site/data/
+/site/site-texts.json
+/site/ai-tools.json
+/site/prompts/companion.json
+/site/theme.json
+/site/access.json
+/site/lectures-i18n.json
+/site/check.config.json
+/server/data/
+/server/uploads/
+/server/storage/
 
 # dependencies, caches, build output
 node_modules/
@@ -46,6 +74,7 @@ Thumbs.db
 /site/docs/*
 !/site/docs/.vitepress/
 !/site/docs/en/
+!/site/docs/zh/
 !/site/docs/public/
 !/site/docs/index.md
 !/site/docs/dashboard.md
@@ -53,7 +82,17 @@ Thumbs.db
 /site/docs/public/figures/
 /site/docs/public/notion_knowledge_graph.json
 /site/docs/public/lecture_catalog.json
+# Only the bundled engine icons are tracked; content/public is the source for user assets.
+/site/docs/public/*
+!/site/docs/public/favicon.svg
+!/site/docs/public/favicon.ico
+!/site/docs/public/apple-touch-icon.png
+!/site/docs/public/icon-192.png
 /site/docs/en/*
 !/site/docs/en/index.md
 !/site/docs/en/dashboard.md
 !/site/docs/en/\[group\]/
+/site/docs/zh/*
+!/site/docs/zh/index.md
+!/site/docs/zh/dashboard.md
+!/site/docs/zh/\[group\]/

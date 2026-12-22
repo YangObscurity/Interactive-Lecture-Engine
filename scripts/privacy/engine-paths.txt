@@ -19,10 +19,61 @@ SECURITY.md
 CODE_OF_CONDUCT.md
 CODE_OF_CONDUCT.en.md
 docs/
-docs-dev/
+docs-dev/ACCESS.md
+docs-dev/BACKUP.md
+docs-dev/BUILD.md
+docs-dev/CONCEPTS.md
+docs-dev/CONFIG.md
+docs-dev/DASHBOARD.md
+docs-dev/DEBUGGING.md
+docs-dev/DEPLOY.md
+docs-dev/FIGURES.md
+docs-dev/GATEWAY.md
+docs-dev/GROUP.md
+docs-dev/I18N.md
+docs-dev/MAP.md
+docs-dev/PERF_BASELINE_REPORT.md
+docs-dev/PERF_DYNAMIC_LOADING_DESIGN.md
+docs-dev/PROGRESS.md
+docs-dev/README_SYNC.md
+docs-dev/SLOTS.md
+docs-dev/UPGRADE.md
+docs-dev/CONTENT_ISOLATION.md
+engine-export.json
 templates/
 site/
 server/
+# Synced pages and assets are output, not engine source. Only the engine shell and bundled icons ship.
+!site/docs/
+site/docs/.vitepress/
+site/docs/index.md
+site/docs/dashboard.md
+site/docs/en/index.md
+site/docs/en/dashboard.md
+site/docs/en/[group]/
+site/docs/zh/index.md
+site/docs/zh/dashboard.md
+site/docs/zh/[group]/
+site/docs/public/favicon.svg
+site/docs/public/favicon.ico
+site/docs/public/apple-touch-icon.png
+site/docs/public/icon-192.png
+!site/docs/.vitepress/dist/
+!site/docs/.vitepress/cache/
+!site/docs/.vitepress/.temp/
+# Local overrides stay beside content (or in these compatibility locations), never in the engine export.
+!site/i18n/
+!site/data/
+!site/site-texts.json
+!site/ai-tools.json
+!site/prompts/companion.json
+!site/theme.json
+!site/access.json
+!site/lectures-i18n.json
+!site/check.config.json
+!server/data/
+!server/uploads/
+!server/storage/
 # engine scripts, by name: the other files in scripts/ are the site owner's one-off audit, deploy and Notion tools
 scripts/privacy/
 scripts/importers/
@@ -50,3 +101,5 @@ scripts/deploy_dist_cli.py
 # demo content (templates/demo-content), not of the site owner's lectures (user decision 2026-11-23), so site/ covers them
 # CI of the V1 lecture scripts, which stay private
 !.github/workflows/legacy-content.yml
+# private concept-page audit workflow (pr-agent.yml stays allowed for engine via docs/engine-root overlay)
+!.github/workflows/concept-audit.yml
