@@ -99,6 +99,8 @@ export const en: CoreMessages = {
   'home.ready.unrated': 'Unrated',
   'home.ready.diffStars': '{n}-star · {label}',
   'home.ready.bandCount': '{n} ready',
+  'home.ready.expandMore': 'Show {n} more',
+  'home.ready.collapseMore': 'Show fewer',
   'home.ready.noPre': 'No prerequisites',
   'home.ready.preDone': '{n} prerequisite(s) met',
   'home.ready.unlocks': 'Leads to {n}',
