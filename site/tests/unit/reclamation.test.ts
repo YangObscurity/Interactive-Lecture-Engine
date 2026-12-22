@@ -282,22 +282,24 @@ describe('concepts.hover pool & 300s route-leave grace timer', () => {
     resetConceptRuntimeForTest()
 
     let fetchCount = 0
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => {
-        fetchCount += 1
-        return new Response(
-          JSON.stringify({
-            v: 1,
-            tier: 'public',
-            items: {
-              ohm: { slug: 'ohm', term: 'Ohm', summary: `summary-${fetchCount}` },
-            },
-          }),
-          { status: 200 },
-        )
-      }),
-    )
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/__lecture/api/')) {
+        return new Response('not found', { status: 404 })
+      }
+      fetchCount += 1
+      return new Response(
+        JSON.stringify({
+          v: 1,
+          tier: 'public',
+          items: {
+            ohm: { slug: 'ohm', term: 'Ohm', summary: `summary-${fetchCount}` },
+          },
+        }),
+        { status: 200 },
+      )
+    })
+    vi.stubGlobal('fetch', fetchSpy)
 
     configureAccess({
       siteData: { value: {} },
@@ -308,6 +310,7 @@ describe('concepts.hover pool & 300s route-leave grace timer', () => {
 
     const first = await ensureHoverSummariesLoaded()
     expect(first.ohm?.summary).toBe('summary-1')
+    expect(fetchSpy).toHaveBeenCalledWith('/concepts-hover.json', expect.objectContaining({ credentials: 'same-origin' }))
     expect(reclamationManager.describe().pools['concepts.hover'].entries).toBe(1)
     expect(reclamationManager.describe().pools['concepts.hover'].approxBytes).toBeGreaterThan(0)
 

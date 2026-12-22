@@ -15,7 +15,12 @@ import MarkdownIt from 'markdown-it'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useSyntheticGroups } from './demo-content'
 import { resolveBuildAccess } from '../../docs/.vitepress/access/build.mts'
-import { resolveConceptTier, canReaderTierReadConcept, conceptTierChunkPattern } from '../../docs/.vitepress/concepts/access.ts'
+import {
+  canReaderTierReadConcept,
+  conceptBacklinksUrl,
+  conceptTierChunkPattern,
+  resolveConceptTier,
+} from '../../docs/.vitepress/concepts/access.ts'
 import {
   draftPayloadToConceptMarkdown,
   hasUnverifiedMarkers,
@@ -382,6 +387,108 @@ describe('concept access tier inheritance, hover JSON split & split search index
     const multiSectionHits = engine.query('root', '公开概念', 'all', null)
     const conceptHits = multiSectionHits.groups.find((g) => g.groupId === 'CONCEPTS')?.items ?? []
     expect(conceptHits).toHaveLength(1)
+  })
+
+  it('emits public concepts-backlinks.json without restricted leaks, includes reviewedAt only when present, and resolves backlink URLs', () => {
+    const plan = samplePlan()
+    const docs = makeTempDir('concepts-backlinks-docs-')
+    writeFile(docs, 'g06/L01.md', '---\ntitle: "第1讲 · 公开基础"\n---\n\n# 公开\n\n使用 [公开术语](concept:public-term) 与 [无日期术语](concept:undated-term)。\n')
+    writeFile(docs, 'g09/L01.md', '---\ntitle: "第1讲 · 登录认证SECRET_LEC"\n---\n\n# 认证\n\n使用 [公开术语](concept:public-term) 与 [内部术语](concept:auth-term)。\n')
+
+    writeFile(
+      docs,
+      'concepts/public-term.md',
+      [
+        '---',
+        'title: "公开术语"',
+        'term: "公开术语"',
+        'english: "Public Concept"',
+        'aliases: []',
+        'field: "基础"',
+        'groups: ["G06"]',
+        'summary: "公开概念摘要。"',
+        'status: published',
+        'reviewedAt: "2026-12-15"',
+        '---',
+        '',
+        '# 公开术语',
+      ].join('\n'),
+    )
+    writeFile(
+      docs,
+      'concepts/undated-term.md',
+      [
+        '---',
+        'title: "无日期术语"',
+        'term: "无日期术语"',
+        'english: "Undated Concept"',
+        'aliases: []',
+        'field: "基础"',
+        'groups: ["G06"]',
+        'summary: "无审阅日期概念。"',
+        'status: published',
+        '---',
+        '',
+        '# 无日期术语',
+      ].join('\n'),
+    )
+    writeFile(
+      docs,
+      'concepts/auth-term.md',
+      [
+        '---',
+        'title: "内部术语"',
+        'term: "内部术语"',
+        'english: "Auth Concept"',
+        'aliases: []',
+        'field: "认证"',
+        'groups: ["G09"]',
+        'summary: "仅登录可见。"',
+        'status: published',
+        'reviewedAt: "2026-12-14"',
+        '---',
+        '',
+        '# 内部术语',
+      ].join('\n'),
+    )
+
+    const content = contentForDocsRoot(docs)
+    const assets = buildConceptDistAssets({ docsRoot: docs, allGroups: GROUPS, localeKeys: ['en'], accessPlan: plan }, content)
+
+    const pubHover = JSON.parse(assets.get('concepts-hover.json') ?? '{}') as {
+      items: Record<string, { reviewedAt?: string }>
+    }
+    expect(pubHover.items['public-term']?.reviewedAt).toBe('2026-12-15')
+    expect('reviewedAt' in (pubHover.items['undated-term'] ?? {})).toBe(false)
+
+    const pubBacklinksRaw = assets.get('concepts-backlinks.json')
+    expect(pubBacklinksRaw).toBeDefined()
+    expect(pubBacklinksRaw).not.toContain('SECRET_LEC')
+    expect(pubBacklinksRaw).not.toContain('/g09/')
+    const pubBacklinks = JSON.parse(pubBacklinksRaw!) as {
+      v: number
+      tier: string
+      links: Record<string, Array<{ lecturePath: string; code: string; count: number }>>
+    }
+    expect(pubBacklinks.v).toBe(1)
+    expect(pubBacklinks.tier).toBe('public')
+    expect(pubBacklinks.links['public-term']).toHaveLength(1)
+    expect(pubBacklinks.links['public-term']?.[0]?.lecturePath).toBe('/g06/L01')
+
+    const authBacklinksRaw = assets.get('_access/authenticated/concepts-backlinks.json')
+    expect(authBacklinksRaw).toBeDefined()
+    const authBacklinks = JSON.parse(authBacklinksRaw!) as {
+      v: number
+      tier: string
+      links: Record<string, Array<{ lecturePath: string }>>
+    }
+    expect(authBacklinks.tier).toBe('authenticated')
+    expect(authBacklinks.links['public-term']?.some((l) => l.lecturePath === '/g09/L01')).toBe(true)
+    expect(authBacklinks.links['auth-term']?.some((l) => l.lecturePath === '/g09/L01')).toBe(true)
+
+    expect(conceptBacklinksUrl('public', (p) => `/base${p}`)).toBe('/base/concepts-backlinks.json')
+    expect(conceptBacklinksUrl('authenticated', (p) => `/base${p}`)).toBe('/base/_access/authenticated/concepts-backlinks.json')
+    expect(conceptBacklinksUrl('authenticated', (p) => p, 'authenticated')).toBe('/concepts-backlinks.json')
   })
 })
 

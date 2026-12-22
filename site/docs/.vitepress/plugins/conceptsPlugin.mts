@@ -3,7 +3,7 @@
  *
  * Notice:
  *   - Hover summaries are NEVER bundled into any JS chunk or virtual module.
- *   - Public hover file is emitted at `/concepts-hover.json`.
+ *   - Public hover and backlinks files are emitted at `/concepts-hover.json` and `/concepts-backlinks.json`.
  *   - Restricted tier hover & backlinks files are emitted at `/_access/<tier>/concepts-hover.json`
  *     and `/_access/<tier>/concepts-backlinks.json`.
  *   - Drafts (`<conceptsDir>/_drafts/`) are excluded from all production build outputs.
@@ -58,7 +58,11 @@ export function serializeConceptDistAssets(opts: {
     }
   }
 
-  const { restrictedByTier } = buildBacklinkPayloadsByTier(opts.backlinks, opts.accessPlan)
+  const { inlineBySlug, restrictedByTier } = buildBacklinkPayloadsByTier(opts.backlinks, opts.accessPlan)
+  out.set(
+    'concepts-backlinks.json',
+    JSON.stringify({ v: 1, tier: opts.accessPlan.inlineTier, links: Object.fromEntries(inlineBySlug) }),
+  )
   for (const [tier, payload] of restrictedByTier) {
     out.set(`_access/${tier}/concepts-backlinks.json`, JSON.stringify(payload))
   }
@@ -245,7 +249,11 @@ export function conceptsVitePlugin(input: ConceptsPluginInput): Plugin {
           )
           return
         }
-        if (rel !== 'concepts-hover.json' && !/^_access\/[^/]+\/concepts-(?:hover|backlinks)\.json$/.test(rel)) {
+        if (
+          rel !== 'concepts-hover.json' &&
+          rel !== 'concepts-backlinks.json' &&
+          !/^_access\/[^/]+\/concepts-(?:hover|backlinks)\.json$/.test(rel)
+        ) {
           return next()
         }
         const body = getFiles().get(rel)

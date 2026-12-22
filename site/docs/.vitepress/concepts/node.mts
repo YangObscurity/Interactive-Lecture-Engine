@@ -350,6 +350,7 @@ export function buildHoverPayloadsByTier(
       groups: rec.meta.groups,
       summary: rec.meta.summary,
       status: rec.meta.status,
+      ...(rec.meta.reviewedAt ? { reviewedAt: rec.meta.reviewedAt } : {}),
       url: rec.url,
     }
     bucket.items[rec.slug] = entry

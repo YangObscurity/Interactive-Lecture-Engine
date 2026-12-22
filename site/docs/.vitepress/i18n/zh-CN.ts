@@ -938,6 +938,9 @@ export const zhCN = {
   'dashboard.conceptsSelectionSource': '划词来源',
   'dashboard.conceptsOccurrences': '引用次数',
   'dashboard.conceptsNoneSource': '未记录',
+  'dashboard.conceptsLoadError': '无法加载概念索引，请检查登录状态或刷新重试。',
+  'dashboard.conceptsReviewedAt': '审阅日期',
+  'dashboard.conceptsLinkedLectures': '引用讲义',
   'dashboard.conceptsCountDrafts': '{n} 份草稿',
   'dashboard.conceptsCountPublished': '{n} 篇已发布',
 } as const
