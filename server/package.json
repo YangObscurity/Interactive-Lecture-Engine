@@ -34,7 +34,7 @@
     "@modelcontextprotocol/hono": "2.0.2",
     "@modelcontextprotocol/server": "2.4.0",
     "ai": "7.0.165",
-    "hono": "^4.13.19",
+    "hono": "^4.13.28",
     "pg": "^8.23.1",
     "zod": "4.6.7"
   },
