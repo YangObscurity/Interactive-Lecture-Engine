@@ -65,7 +65,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Run PR-Agent
-        uses: qodo-ai/pr-agent@e673a02076ce09a4726c3d0c3cc85780e59ca52b # v0.50.0
+        uses: qodo-ai/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_KEY: ${{ secrets.VERCEL_AI_GATEWAY_API_KEY }}
@@ -73,8 +73,11 @@ jobs:
           CONFIG__MODEL: openai/deepseek/deepseek-v4.1-flash
           CONFIG__MODEL_WEAK: openai/deepseek/deepseek-v4.1-flash
           CONFIG__MODEL_REASONING: openai/deepseek/deepseek-v4.1-flash
-          CONFIG__FALLBACK_MODELS: '["openai/deepseek/deepseek-v4.1-flash-1017", "openai/zai/glm-5.3-flash"]'
+          CONFIG__FALLBACK_MODELS: '["openai/deepseek/deepseek-v4.1-flash-1017"]'
           CONFIG__AI_TIMEOUT: '240'
+          CONFIG__MAX_OUTPUT_TOKENS: '16384'
+          CONFIG__REASONING_EFFORT: 'medium'
+          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["openai/deepseek/deepseek-v4.1-flash", "openai/deepseek/deepseek-v4.1-flash-1017"]'
           CONFIG__CUSTOM_MODEL_MAX_TOKENS: '256000'
           CONFIG__MAX_MODEL_TOKENS: '256000'
           CONFIG__RESPONSE_LANGUAGE: 'zh-CN'
